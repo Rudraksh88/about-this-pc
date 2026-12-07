@@ -112,6 +112,150 @@ pub struct Screen<'a> {
     pub spec: &'a str,
     /// Strength of the faint glare across the glass.
     pub glare: f32,
+    /// Strength of a photo's frame reflection carried across its display;
+    /// 0 for none (the glare then applies).
+    pub reflection: f32,
+}
+
+fn to_linear(v: f32) -> f32 {
+    if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+}
+
+fn to_srgb(v: f32) -> f32 {
+    let v = v.clamp(0.0, 1.0);
+    if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 }
+}
+
+/// The reflection on a photo's glass, read off its bezel: the light the
+/// glass adds over the bezel's black, along a strip above the display and
+/// one below it, carried across the display between them. The two strips
+/// are matched against each other for a shift, so a slanted reflection
+/// edge (a softbox's) runs straight across instead of fading in twice.
+struct Reflection {
+    /// Linear-light lift per image px from the display's left edge.
+    top: Vec<f32>,
+    bottom: Vec<f32>,
+    /// The bottom strip's offset against the top one, image px.
+    shift: f32,
+    /// Display's left edge and the strips' centre rows, image px.
+    x0: f32,
+    y_top: f32,
+    y_bottom: f32,
+}
+
+impl Reflection {
+    /// From the opaque bezel rows just outside the display hole `hl`,
+    /// smoothed by `sigma` image px (about half a device px, so the edge
+    /// stays as crisp as the photo's once scaled down).
+    fn from_bezel(img: &Image, hl: Hole, sigma: f32) -> Option<Reflection> {
+        let (x0, x1) = (hl[0].ceil().max(0.0) as usize, ((hl[0] + hl[2]).floor() as usize).min(img.w));
+        if x1 < x0 + 16 {
+            return None;
+        }
+        // Rows whose whole span over the display is opaque, at least a
+        // pixel clear of the hole's antialiased edge, up to 8 of them.
+        let row = |y: usize| -> Option<Vec<f32>> {
+            let px = img.px.get(y * img.w * 4..(y + 1) * img.w * 4)?;
+            let p = &px[x0 * 4..x1 * 4];
+            p.chunks_exact(4).all(|c| c[3] >= 250).then(|| {
+                p.chunks_exact(4).map(|c| to_linear((c[0] as f32 + c[1] as f32 + c[2] as f32) / (3.0 * 255.0))).collect()
+            })
+        };
+        let top_start = hl[1].floor() as isize - 2;
+        let bottom_start = (hl[1] + hl[3]).ceil() as isize + 1;
+        let top_rows: Vec<Vec<f32>> = (0..8).map(|i| top_start - i).take_while(|&y| y >= 0).map_while(|y| row(y as usize)).collect();
+        let bottom_rows: Vec<Vec<f32>> =
+            (0..8).map(|i| bottom_start + i).take_while(|&y| (y as usize) < img.h).map_while(|y| row(y as usize)).collect();
+        if top_rows.is_empty() || bottom_rows.is_empty() {
+            return None;
+        }
+        // Per column, the median across the rows (a camera dot, a logo's
+        // edge), then a 3-tap median along the strip.
+        let profile = |rows: &[Vec<f32>]| -> Vec<f32> {
+            let mut col = Vec::with_capacity(rows.len());
+            let med: Vec<f32> = (0..x1 - x0)
+                .map(|i| {
+                    col.clear();
+                    col.extend(rows.iter().map(|r| r[i]));
+                    col.sort_by(f32::total_cmp);
+                    col[col.len() / 2]
+                })
+                .collect();
+            (0..med.len())
+                .map(|i| {
+                    let mut t = [med[i.saturating_sub(1)], med[i], med[(i + 1).min(med.len() - 1)]];
+                    t.sort_by(f32::total_cmp);
+                    t[1]
+                })
+                .collect()
+        };
+        let (mut top, mut bottom) = (profile(&top_rows), profile(&bottom_rows));
+        // The bezel's own black: what the glass reflects nothing onto.
+        let mut all: Vec<f32> = top.iter().chain(&bottom).copied().collect();
+        all.sort_by(f32::total_cmp);
+        let black = all[all.len() * 3 / 100];
+        for v in top.iter_mut().chain(bottom.iter_mut()) {
+            *v = (*v - black).max(0.0);
+        }
+        let (top, bottom) = (blur(&top, sigma), blur(&bottom, sigma));
+        let lift = top.iter().chain(&bottom).fold(0.0f32, |m, &v| m.max(v));
+        if lift < 0.000_5 {
+            return None;
+        }
+        // The shift that best lines up the strips' edges (correlation of
+        // their gradients), within a quarter of the width; none if the
+        // strips have no edge in common.
+        let (gt, gb): (Vec<f32>, Vec<f32>) = (top.windows(2).map(|w| w[1] - w[0]).collect(), bottom.windows(2).map(|w| w[1] - w[0]).collect());
+        let n = gt.len() as isize;
+        let mut best = (0.5f32, 0isize);
+        for s in -n / 4..=n / 4 {
+            let (a, b) = if s >= 0 { (&gt[..(n - s) as usize], &gb[s as usize..]) } else { (&gt[(-s) as usize..], &gb[..(n + s) as usize]) };
+            let (mut ab, mut aa, mut bb) = (0.0f32, 0.0f32, 0.0f32);
+            for (x, y) in a.iter().zip(b) {
+                ab += x * y;
+                aa += x * x;
+                bb += y * y;
+            }
+            let c = ab / ((aa * bb).sqrt() + 1e-12);
+            if c > best.0 {
+                best = (c, s);
+            }
+        }
+        Some(Reflection {
+            top,
+            bottom,
+            shift: best.1 as f32,
+            x0: x0 as f32,
+            y_top: top_start as f32 - (top_rows.len() as f32 - 1.0) / 2.0 + 0.5,
+            y_bottom: bottom_start as f32 + (bottom_rows.len() as f32 - 1.0) / 2.0 + 0.5,
+        })
+    }
+
+    /// The lift at image px (x, y): the two strips sampled where a line
+    /// parallel to the reflection's edge through the point meets them,
+    /// mixed by height.
+    fn at(&self, x: f32, y: f32) -> f32 {
+        let v = ((y - self.y_top) / (self.y_bottom - self.y_top)).clamp(0.0, 1.0);
+        let u = x - self.x0 - 0.5;
+        (1.0 - v) * sample(&self.top, u - v * self.shift) + v * sample(&self.bottom, u + (1.0 - v) * self.shift)
+    }
+}
+
+/// `v` at fractional index `x`, linear, clamped at the ends.
+fn sample(v: &[f32], x: f32) -> f32 {
+    let x = x.clamp(0.0, (v.len() - 1) as f32);
+    let i = x as usize;
+    let j = (i + 1).min(v.len() - 1);
+    v[i] + (v[j] - v[i]) * (x - i as f32)
+}
+
+/// A gaussian blur along `v`, edges clamped.
+fn blur(v: &[f32], sigma: f32) -> Vec<f32> {
+    let r = (sigma * 3.0).ceil() as isize;
+    let k: Vec<f32> = (-r..=r).map(|i| (-(i * i) as f32 / (2.0 * sigma * sigma)).exp()).collect();
+    let sum: f32 = k.iter().sum();
+    let n = v.len() as isize;
+    (0..n).map(|i| (-r..=r).zip(&k).map(|(d, w)| v[(i + d).clamp(0, n - 1) as usize] * w).sum::<f32>() / sum).collect()
 }
 
 /// The image from `path` (or the illustration), fitted into a `w` x `h`
@@ -127,6 +271,13 @@ pub fn device_image(path: &str, illustration: &str, screen: &Screen, hole: Optio
         let is_svg = p.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg") || e.eq_ignore_ascii_case("svgz"));
         let img = if is_svg { svg_via_rsvg(&p, w, h)? } else { decode_raster(&p)? };
         let (iw, ih) = (img.w as f32, img.h as f32);
+        let reflection = match hole {
+            Some(hl) if screen.reflection > 0.0 => {
+                let k = (w as f32 / iw).min(h as f32 / ih);
+                Reflection::from_bezel(&img, hl, (0.5 / k).max(0.5))
+            }
+            _ => None,
+        };
         let photo = fit(img, w, h);
         let out = match hole {
             Some(hl) => {
@@ -147,7 +298,11 @@ pub fn device_image(path: &str, illustration: &str, screen: &Screen, hole: Optio
                     hl[4] * kx + BLEED,
                 );
                 let mut out = Image { w, h, px: vec![0; w * h * 4] };
-                paint_screen(&mut out, rect, screen);
+                let lift = reflection.as_ref().map(|r| {
+                    let strength = screen.reflection;
+                    move |x: f32, y: f32| r.at((x - ox) / kx, (y - oy) / ky) * strength
+                });
+                paint_screen(&mut out, rect, screen, lift.as_ref().map(|f| f as &dyn Fn(f32, f32) -> f32));
                 over(&mut out, &photo);
                 out
             }
@@ -175,8 +330,9 @@ fn over(base: &mut Image, top: &Image) {
 }
 
 /// The screen content in a rounded rect (device px: x, y, w, h, radius),
-/// antialiased, with the glare.
-fn paint_screen(img: &mut Image, (x0, y0, rw, rh, r): (f32, f32, f32, f32, f32), screen: &Screen) {
+/// antialiased, with the frame's reflection added in linear light (`lift`
+/// at a device px centre), or else the glare.
+fn paint_screen(img: &mut Image, (x0, y0, rw, rh, r): (f32, f32, f32, f32, f32), screen: &Screen, lift: Option<&dyn Fn(f32, f32) -> f32>) {
     let (cw, ch) = ((rw.ceil() as usize).max(1), (rh.ceil() as usize).max(1));
     let content = screen_content(screen.spec, cw, ch);
     let sq = super::glass::Squircle::new(rw, rh, r, 0.5523);
@@ -189,10 +345,20 @@ fn paint_screen(img: &mut Image, (x0, y0, rw, rh, r): (f32, f32, f32, f32, f32),
             }
             let (ix, iy) = ((lx as usize).min(cw - 1), (ly as usize).min(ch - 1));
             let c = &content[(iy * cw + ix) * 4..(iy * cw + ix) * 4 + 4];
-            let g = ((0.62 - (lx / rw * 0.75 + ly / rh * 0.55)) * screen.glare).max(0.0);
             let p = &mut img.px[(y * img.w + x) * 4..(y * img.w + x) * 4 + 4];
-            for k in 0..3 {
-                p[k] = ((c[k] as f32 / 255.0 + g).min(1.0) * cov * 255.0 + 0.5) as u8;
+            match lift {
+                Some(f) => {
+                    let l = f(x as f32 + 0.5, y as f32 + 0.5);
+                    for k in 0..3 {
+                        p[k] = (to_srgb(to_linear(c[k] as f32 / 255.0) + l) * cov * 255.0 + 0.5) as u8;
+                    }
+                }
+                None => {
+                    let g = ((0.62 - (lx / rw * 0.75 + ly / rh * 0.55)) * screen.glare).max(0.0);
+                    for k in 0..3 {
+                        p[k] = ((c[k] as f32 / 255.0 + g).min(1.0) * cov * 255.0 + 0.5) as u8;
+                    }
+                }
             }
             p[3] = (cov * 255.0 + 0.5) as u8;
         }

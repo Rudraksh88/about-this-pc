@@ -39,6 +39,8 @@
 # screen_rect = [87.32, 19.68, 624.61, 390.91]   # x, y, w, h in the image's pixels
 # screen_radius = 1.0
 # screen_glare = 0.16   # a faint glare across the glass; 0 for none
+# screen_reflection = 1.0   # your photo: its bezel's reflection carried across
+#                           # the display; 0 for none (then the glare applies)
 
 [specs]
 # Rows, in order. Built-ins: processor graphics memory startup_disk serial os

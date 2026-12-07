@@ -108,6 +108,10 @@ pub struct Device {
     pub screen_radius: f32,
     /// A faint glare across the screen, top left towards the middle.
     pub screen_glare: f32,
+    /// For your own image: how strongly the reflection on its bezel is
+    /// carried across the display (read off the bezel above and below it,
+    /// added in linear light). 0 for none; the glare then applies instead.
+    pub screen_reflection: f32,
 }
 
 impl Default for Device {
@@ -124,6 +128,7 @@ impl Default for Device {
             screen_rect: Vec::new(),
             screen_radius: 0.0,
             screen_glare: 0.16,
+            screen_reflection: 1.0,
         }
     }
 }
