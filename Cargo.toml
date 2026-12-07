@@ -1,0 +1,39 @@
+[package]
+name = "about-this-pc"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "GPL-3.0-or-later"
+description = "An 'About This Mac' style window for Plasma on Wayland: a squircle of blurred glass, drawn on the CPU"
+
+[dependencies]
+# Windowing without xkbcommon: the window only reads a handful of raw keys.
+smithay-client-toolkit = { version = "0.20", default-features = false, features = ["calloop"] }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+wayland-protocols-plasma = { version = "0.3", features = ["client"] }
+# Text: shaping and rasterising from a memory-mapped font.
+swash = "0.2"
+# Images: the cached wallpaper thumbnail and the user's device picture.
+# SVGs go through rsvg-convert once and are cached as PNG, so no SVG
+# renderer is linked.
+png = "0.18"
+zune-jpeg = "0.5"
+serde = { version = "1", features = ["derive"] }
+toml = "0.9"
+memmap2 = "0.9"
+libc = "0.2"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# Pixel loops are the hot path; keep them fast in dev builds too.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

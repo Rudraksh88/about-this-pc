@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=About This PC
+GenericName=System Overview
+Comment=This computer at a glance: processor, graphics, memory and system
+Exec=about-this-pc
+Icon=computer
+Categories=System;Monitor;
+Keywords=about;system;hardware;specs;computer;
+StartupNotify=true

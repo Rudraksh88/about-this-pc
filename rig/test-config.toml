@@ -1,0 +1,9 @@
+# Rig only: the button and link write marker files instead of opening apps.
+[appearance]
+mode = "dark"
+
+[button]
+command = "echo \"token=${XDG_ACTIVATION_TOKEN:-none}\" > \"$OUT/button-clicked\""
+
+[footer]
+link_command = "echo link > \"$OUT/link-clicked\""
