@@ -413,6 +413,8 @@ impl Scene {
             outline_width,
             outline_center: scheme.outline_center,
             outline_corner_reach: g.outline_corner_reach,
+            side_rim: g.side_rim,
+            side_fade: g.side_fade,
         }
     }
 
@@ -605,6 +607,8 @@ impl Scene {
                 outline_width,
                 outline_center: g.outline_center,
                 outline_corner_reach: g.outline_corner_reach,
+                side_rim: g.side_rim,
+                side_fade: g.side_fade,
             };
             glass::paint(frame, bx, by, sq, scale, fill, Some(&edge), lift);
             if let Some((_, r)) = &self.button_raster {

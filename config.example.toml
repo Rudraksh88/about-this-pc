@@ -82,6 +82,8 @@
 # glow_falloff = 3.5     # the window's is 2.5
 # bell_ends = 0.45       # top/bottom light where the caps begin ...
 # bell_peak = 1.15       # ... and mid-edge
+# side_rim = 0.245
+# side_fade = 0.5
 # hover_boost = 0.4      # rim and glow brighten by this share on hover
 
 [footer]
@@ -115,7 +117,7 @@
 # link = { light = 0.34, veil = 0.08 }
 # button_fill = "#ffffff"
 # button_fill_opacity = 0.10
-# button_rim_light = 0.16      # the pill's crisp rim
+# button_rim_light = 0.1225    # the pill's crisp rim
 # button_glow_light = 0.022    # and the glow under it
 # button_outline_opacity = 0.20
 # button_hover_light = 0.05
@@ -138,7 +140,7 @@
 # link = { dark = 0.25 }
 # button_fill = "#000000"
 # button_fill_opacity = 0.0
-# button_rim_light = 0.14
+# button_rim_light = 0.107
 # button_glow_light = 0.018
 # button_outline_opacity = 0.30
 # shadow_opacity = 0.7
@@ -175,10 +177,12 @@
 # The edge light (the glass-light recipe: bell rim, glow, dark outline).
 [glass]
 # rim_depth = 1.0
-# rim_light = 0.328
+# rim_light = 0.263
 # glow_depth = 30.7
 # glow_light = 0.04
 # glow_falloff = 2.5
+# side_rim = 0.245     # rim level where a side begins; the corner blends down to it
+# side_fade = 0.5      # ... and it fades out by this share of the height
 # bell_ends = 0.65
 # bell_peak = 1.1
 # outline_width = 1.0

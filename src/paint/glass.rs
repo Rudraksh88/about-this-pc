@@ -136,12 +136,12 @@ pub struct Edge {
     pub outline_width: f32,
     pub outline_center: f32,
     pub outline_corner_reach: f32,
+    /// The rim's level where a side begins (below the corner), as a share
+    /// of the rim light, and the share of the height by which the side's
+    /// rim has faded out (0.5: by mid-height).
+    pub side_rim: f32,
+    pub side_fade: f32,
 }
-
-// The side rim keeps the dock painter's bell level, so a deeper bell
-// (bell_ends) dims only the top and bottom light.
-const SIDE_BELL: f32 = 0.70;
-const SIDE_RIM: f32 = 0.35;
 
 struct Lit<'a> {
     e: &'a Edge,
@@ -173,11 +173,52 @@ impl<'a> Lit<'a> {
         self.e.glow_light * (at(row) + (at(row + 1.0) - at(row)) * (f - row))
     }
 
-    fn rim(&self, depth: f32, unit: f32) -> f32 {
-        if self.e.rim_light <= 0.0 {
+    /// The rim over this pixel: the exact share of the pixel its band
+    /// [inner_edge, inner_edge + rim_depth] covers, from `cov` (straight-edge
+    /// coverage of "past this distance", which knows the edge's angle).
+    /// Deeper than a device pixel, it is cut into pixel-deep sub-bands that
+    /// fall off linearly, as the painter's bands do.
+    ///
+    /// This replaced the painter's own banding (a stroke `step + 0.5` px
+    /// wide sampled along the normal at the pixel centre): at 1.5 that band
+    /// is 1.75 device px wide, and round a corner it fell on the pixel grid
+    /// unevenly, so the arc beaded and the side's first straight pixels lit
+    /// up again after the fade.
+    fn rim(&self, dist: f32, unit: f32, cov: &dyn Fn(f32) -> f32) -> f32 {
+        let e = self.e;
+        if e.rim_light <= 0.0 || e.rim_depth <= 0.0 {
             return 0.0;
         }
-        self.e.rim_light * bands_added(self.e, depth - 0.5 * unit, depth + 0.5 * unit, self.e.rim_depth, false)
+        let n = (e.rim_depth / unit).round().max(1.0);
+        let step = e.rim_depth / n;
+        let mut sum = 0.0;
+        for i in 0..n as usize {
+            let a = e.inner_edge + i as f32 * step;
+            let band = (cov(a - dist) - cov(a + step - dist)).max(0.0);
+            sum += band * (1.0 - i as f32 / n);
+        }
+        e.rim_light * sum
+    }
+
+    /// The rim's level along the contour, decaying all the way: the bell
+    /// across the top and bottom (bell_ends where a corner begins), blended
+    /// round the corner by the edge's angle (`gx`, `gy`: the depth's
+    /// gradient) down to the side level, which then fades out smoothly by
+    /// side_fade of the height.
+    ///
+    /// It replaces max(top fade, side rim): once the top's fade dropped
+    /// under the side rim's constant level it stopped decaying halfway round
+    /// the corner, held, and started over down the side, which read as the
+    /// light picking up again after the corner.
+    fn rim_level(&self, x: f32, y: f32, gx: f32, gy: f32) -> f32 {
+        let e = self.e;
+        let angle = gy.abs().atan2(gx.abs()) / std::f32::consts::FRAC_PI_2; // 1 top/bottom, 0 sides
+        let w = angle * angle * (3.0 - 2.0 * angle);
+        let yy = y.min(self.s.h - y);
+        let span = (self.s.h * e.side_fade - self.s.r).max(1.0);
+        let v = ((yy - self.s.r) / span).clamp(0.0, 1.0);
+        let side = e.side_rim * (1.0 - v) * (1.0 - v);
+        side + (self.bell(x) - side) * w
     }
 
     fn vertical_mask(&self, y: f32, band: f32) -> f32 {
@@ -276,11 +317,9 @@ pub fn paint(frame: &mut Frame, ox: f32, oy: f32, s: Squircle, scale: f32, fill:
                 }
                 let inside = cov(e.inner_edge - dist);
                 if inside > 0.0 && d < band_limit {
-                    let t = (y / s.h.max(1.0)).clamp(0.0, 1.0);
                     let across = lit.bell(x);
-                    let rim_row = (lit.vertical_mask(y, e.rim_depth) * across).max(SIDE_RIM * (2.0 * t - 1.0).abs() * SIDE_BELL);
-                    let l = (lit.glow(d) * lit.vertical_mask(y, e.glow_depth) * across * packing + lit.rim(dist, unit) * rim_row)
-                        * inside;
+                    let l = lit.glow(d) * lit.vertical_mask(y, e.glow_depth) * across * packing * inside
+                        + lit.rim(dist, unit, &cov) * lit.rim_level(x, y, dx, dy);
                     if l > 0.0 {
                         light += ((l * 255.0 + dither(px as f32 + 0.5, py as f32 + 0.5) + 0.5).floor().max(0.0)) / 255.0;
                     }

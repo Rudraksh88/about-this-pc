@@ -200,6 +200,10 @@ pub struct ButtonGlass {
     /// caps begin and at mid-edge.
     pub bell_ends: f32,
     pub bell_peak: f32,
+    /// The rim's level at the caps' sides and how soon it fades there
+    /// (see [glass]).
+    pub side_rim: f32,
+    pub side_fade: f32,
     /// Rim and glow brighten by this share while hovered.
     pub hover_boost: f32,
 }
@@ -218,6 +222,8 @@ impl Default for ButtonGlass {
             glow_falloff: 3.5,
             bell_ends: 0.45,
             bell_peak: 1.15,
+            side_rim: 0.245,
+            side_fade: 0.5,
             hover_boost: 0.4,
         }
     }
@@ -365,7 +371,7 @@ impl Scheme {
             link: Ink::light(0.34, 0.08),
             button_fill: "#ffffff".into(),
             button_fill_opacity: 0.10,
-            button_rim_light: 0.16,
+            button_rim_light: 0.1225,
             button_glow_light: 0.022,
             button_outline_opacity: 0.20,
             button_hover_light: 0.05,
@@ -391,7 +397,7 @@ impl Scheme {
             link: Ink::dark(0.25),
             button_fill: "#000000".into(),
             button_fill_opacity: 0.0,
-            button_rim_light: 0.14,
+            button_rim_light: 0.107,
             button_glow_light: 0.018,
             button_outline_opacity: 0.30,
             button_hover_light: 0.0,
@@ -499,6 +505,11 @@ pub struct Glass {
     pub glow_light: f32,
     /// Exponential rate of the glow's fall-off over its depth.
     pub glow_falloff: f32,
+    /// Where a side begins, the rim's level as a share of rim_light; it
+    /// fades out down the side by side_fade of the height. The corner
+    /// blends from bell_ends to it.
+    pub side_rim: f32,
+    pub side_fade: f32,
     pub bell_ends: f32,
     pub bell_peak: f32,
     pub outline_width: f32,
@@ -515,10 +526,12 @@ impl Default for Glass {
     fn default() -> Self {
         Glass {
             rim_depth: 1.0,
-            rim_light: 0.328,
+            rim_light: 0.263,
             glow_depth: 30.7,
             glow_light: 0.04,
             glow_falloff: 2.5,
+            side_rim: 0.245,
+            side_fade: 0.5,
             bell_ends: 0.65,
             bell_peak: 1.1,
             outline_width: 1.0,
