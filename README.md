@@ -87,7 +87,11 @@ Copy `config.example.toml` to `~/.config/about-this-pc/config.toml`
   commands run in parallel, with a 1 s limit). A row whose value is unknown is
   hidden; the serial number needs root, for example.
 - `[button]` and `[footer]` set the labels and commands. Footer lines take
-  placeholders.
+  placeholders. `[button.glass]` is the pill's own squircle and glass edge
+  (corner handle, outline, rim, glow depth and fall-off, bell, hover
+  boost), separate from the window's `[glass]`, since macOS shapes and
+  lights each kind of control differently. Its per-appearance strengths
+  are the `button_*` keys of each scheme.
 - `[appearance]`: `auto`, `dark` or `light`, with each scheme's fill, outline,
   rim strength, every text ink and the button glass.
 - `[typography]`: the font (SF Pro when installed, else the Plasma UI font),

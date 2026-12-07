@@ -67,6 +67,23 @@
 # min_width = 92
 # radius = 80           # larger than half the height: a capsule
 
+# The button's own squircle and glass edge, apart from the window's.
+# Its strengths per appearance are button_rim_light, button_glow_light and
+# button_outline_opacity under [appearance.dark] / [appearance.light].
+[button.glass]
+# squircle_k = 0.757     # corner handle; with a capsule, the shape of its caps
+# device_px_lines = true # outline and rim widths in whole device pixels
+# outline_width = 1.0
+# outline_color = "#050505"
+# outline_center = 0.34  # outline across top/bottom as a share of the sides
+# outline_corner_reach = 0.3
+# rim_depth = 1.0
+# glow_depth = 8         # pt
+# glow_falloff = 3.5     # the window's is 2.5
+# bell_ends = 0.45       # top/bottom light where the caps begin ...
+# bell_peak = 1.15       # ... and mid-edge
+# hover_boost = 0.4      # rim and glow brighten by this share on hover
+
 [footer]
 # link = "{os_name}"                       # "" hides it
 # link_command = "xdg-open '{os_doc_url}'"
@@ -161,6 +178,7 @@
 # rim_light = 0.328
 # glow_depth = 30.7
 # glow_light = 0.04
+# glow_falloff = 2.5
 # bell_ends = 0.65
 # bell_peak = 1.1
 # outline_width = 1.0

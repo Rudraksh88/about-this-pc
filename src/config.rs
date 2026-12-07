@@ -170,6 +170,57 @@ pub struct Button {
     /// 0 = the window's corner concentric with the button's; use a large
     /// value for a capsule.
     pub radius: f32,
+    /// The pill's own squircle and glass edge, apart from the window's
+    /// (macOS shapes and lights each kind of control differently).
+    /// Strengths per appearance stay in [appearance.*] as button_*.
+    pub glass: ButtonGlass,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ButtonGlass {
+    /// Cubic corner handle as a fraction of the radius (0.5523 a circle);
+    /// with a radius past half the height, the shape of the capsule's caps.
+    pub squircle_k: f32,
+    /// Outline and rim widths in whole device pixels; false: in pt.
+    pub device_px_lines: bool,
+    pub outline_width: f32,
+    /// Outline colour; its opacity is the scheme's button_outline_opacity.
+    pub outline_color: String,
+    /// Outline across the top and bottom as a share of the sides'.
+    pub outline_center: f32,
+    /// How far in from each side (radius x this + 1 px) the outline stays full.
+    pub outline_corner_reach: f32,
+    pub rim_depth: f32,
+    /// Glow depth (pt) and how fast it falls off (exponential rate over
+    /// that depth; the window's is 2.5).
+    pub glow_depth: f32,
+    pub glow_falloff: f32,
+    /// Top and bottom light across the straight span: its level where the
+    /// caps begin and at mid-edge.
+    pub bell_ends: f32,
+    pub bell_peak: f32,
+    /// Rim and glow brighten by this share while hovered.
+    pub hover_boost: f32,
+}
+
+impl Default for ButtonGlass {
+    fn default() -> Self {
+        ButtonGlass {
+            squircle_k: 0.757,
+            device_px_lines: true,
+            outline_width: 1.0,
+            outline_color: "#050505".into(),
+            outline_center: 0.34,
+            outline_corner_reach: 0.3,
+            rim_depth: 1.0,
+            glow_depth: 8.0,
+            glow_falloff: 3.5,
+            bell_ends: 0.45,
+            bell_peak: 1.15,
+            hover_boost: 0.4,
+        }
+    }
 }
 
 impl Default for Button {
@@ -183,6 +234,7 @@ impl Default for Button {
             padding_x: 13.0,
             min_width: 92.0,
             radius: 80.0,
+            glass: ButtonGlass::default(),
         }
     }
 }
@@ -445,6 +497,8 @@ pub struct Glass {
     pub rim_light: f32,
     pub glow_depth: f32,
     pub glow_light: f32,
+    /// Exponential rate of the glow's fall-off over its depth.
+    pub glow_falloff: f32,
     pub bell_ends: f32,
     pub bell_peak: f32,
     pub outline_width: f32,
@@ -464,6 +518,7 @@ impl Default for Glass {
             rim_light: 0.328,
             glow_depth: 30.7,
             glow_light: 0.04,
+            glow_falloff: 2.5,
             bell_ends: 0.65,
             bell_peak: 1.1,
             outline_width: 1.0,

@@ -406,7 +406,7 @@ impl Scene {
             rim_light: g.rim_light * scheme.rim_intensity,
             glow_depth: g.glow_depth * z,
             glow_light: g.glow_light * scheme.rim_intensity,
-            glow_falloff: 2.5,
+            glow_falloff: g.glow_falloff,
             bell_ends: g.bell_ends,
             bell_peak: g.bell_peak,
             outline: [oc[0] * oa, oc[1] * oa, oc[2] * oa, oa],
@@ -581,25 +581,30 @@ impl Scene {
             // the card's (a pill at y 452.7 smeared both over two rows).
             let (bx, by) = (((self.margin + rect.x) * scale).round(), ((self.margin + rect.y) * scale).round());
             let (bw, bh) = ((rect.w * scale).round() / scale, (rect.h * scale).round() / scale);
+            // Its own squircle and glass ([button.glass]); by default the
+            // Grid's header pill: a crisp rim, a short steep glow, a soft
+            // ring strongest at the sides.
+            let g = &b.glass;
             let radius = (b.radius * z).min(bh / 2.0);
-            let sq = Squircle::new(bw, bh, radius, self.cfg.window.squircle_k);
-            let px = |w: f32| w.round().max(1.0) / scale;
+            let sq = Squircle::new(bw, bh, radius, g.squircle_k);
+            let line = |w: f32| if g.device_px_lines { w.round().max(1.0) / scale } else { w * z };
             let oa = scheme.button_outline_opacity;
-            // The Grid's header pill glass: a crisp rim, a short steep glow,
-            // a soft ring strongest at the sides.
+            let oc = crate::config::parse_color(&g.outline_color).unwrap_or([0.02; 3]);
+            let boost = 1.0 + g.hover_boost * hover;
+            let outline_width = line(g.outline_width);
             let edge = Edge {
-                inner_edge: px(1.0),
-                rim_depth: px(1.0),
-                rim_light: scheme.button_rim_light * (1.0 + 0.4 * hover),
-                glow_depth: 8.0 * z,
-                glow_light: scheme.button_glow_light * (1.0 + 0.4 * hover),
-                glow_falloff: 3.5,
-                bell_ends: 0.45,
-                bell_peak: 1.15,
-                outline: [0.02 * oa, 0.02 * oa, 0.02 * oa, oa],
-                outline_width: px(1.0),
-                outline_center: 0.34,
-                outline_corner_reach: 0.3,
+                inner_edge: outline_width,
+                rim_depth: line(g.rim_depth),
+                rim_light: scheme.button_rim_light * boost,
+                glow_depth: g.glow_depth * z,
+                glow_light: scheme.button_glow_light * boost,
+                glow_falloff: g.glow_falloff,
+                bell_ends: g.bell_ends,
+                bell_peak: g.bell_peak,
+                outline: [oc[0] * oa, oc[1] * oa, oc[2] * oa, oa],
+                outline_width,
+                outline_center: g.outline_center,
+                outline_corner_reach: g.outline_corner_reach,
             };
             glass::paint(frame, bx, by, sq, scale, fill, Some(&edge), lift);
             if let Some((_, r)) = &self.button_raster {
