@@ -359,8 +359,10 @@ impl Fonts {
 
     /// Rasterises `run` with its pen at (`x`, `baseline`) logical px at
     /// `scale`, offset by `origin` device px. The baseline is put on a
-    /// whole device pixel, as macOS does; x stays fractional.
-    pub fn raster(&mut self, run: &Run, x: f32, baseline: f32, scale: f32, origin: (i32, i32)) -> Raster {
+    /// whole device pixel, as macOS does; x stays fractional. `dilate`
+    /// thickens stems by that many device px without moving advances
+    /// (macOS's font smoothing).
+    pub fn raster(&mut self, run: &Run, x: f32, baseline: f32, scale: f32, origin: (i32, i32), dilate: f32) -> Raster {
         let mut glyphs: Vec<(i32, i32, swash::scale::image::Image)> = Vec::new();
         if !run.glyphs.is_empty() {
             let vars = self.variations(run.face, run.style);
@@ -376,6 +378,7 @@ impl Fonts {
                     let Some(img) = Render::new(&[Source::Outline])
                         .format(Format::Alpha)
                         .offset(Vector::new(px - ix, py - iy))
+                        .embolden(dilate.clamp(0.0, 2.0))
                         .render(&mut scaler, id)
                     else {
                         continue;
@@ -406,7 +409,7 @@ impl Fonts {
         Raster { left: l, top: t, w, h, mask }
     }
 
-    pub fn draw(&mut self, frame: &mut Frame, run: &Run, x: f32, baseline: f32, scale: f32, origin: (i32, i32), ink: Ink) {
-        self.raster(run, x, baseline, scale, origin).draw(frame, ink, 1.0);
+    pub fn draw(&mut self, frame: &mut Frame, run: &Run, x: f32, baseline: f32, scale: f32, origin: (i32, i32), ink: Ink, dilate: f32) {
+        self.raster(run, x, baseline, scale, origin, dilate).draw(frame, ink, 1.0);
     }
 }

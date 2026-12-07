@@ -34,8 +34,10 @@ about-this-pc --info         # every value it found, by placeholder name
   pixel. They have the same hue shift, bloom, glow, plus-lighter rims,
   hover light, press shade, glyph pen and muted glass for disabled and
   inactive states. Close is live. Minimise and zoom are disabled, as on
-  macOS. On light glass, a disabled light becomes the grey disc with a ring
-  that macOS uses.
+  macOS. On light glass the lights are macOS 27's light-appearance ones,
+  measured off a screenshot: a coral red or a pale grey disc under a dark
+  plus-darker ring that is strongest at the sides and fades towards the
+  top and bottom. Lights and pill sit on whole device pixels.
 - **Glass-light edge highlights.** This is the glass skill's
   `am_glassedge.frag`, ported to the CPU. It has a dark outline eased across
   the top and bottom, and a rim and exponential glow whose light swells to
@@ -90,8 +92,12 @@ Copy `config.example.toml` to `~/.config/about-this-pc/config.toml`
   rim strength, every text ink and the button glass.
 - `[typography]`: the font (SF Pro when installed, else the Plasma UI font),
   Apple's per-size tracking, OpenType features, and every size, weight and
-  gap. The default weights are 700 for the title, 510 (SF Medium) for the
-  labels, 500 for the button and 400 for the rest.
+  gap. Sizes and weights are calibrated against a macOS 27 screenshot at
+  the same scale: title 22 pt at weight 780, subtitle 10 pt, specs and
+  footer 11 pt, button 13 pt, the rest at 400. `smoothing` and
+  `smoothing_faint` dilate stems the way macOS's font smoothing does
+  (faint grey text more), which matches its ink to within a few percent
+  without moving any advance.
 - `[glass]`, `[shadow]` and `[traffic_lights]`: the edge light, the
   two-layer shadow, and the light style and geometry.
 - `[window] zoom` scales the whole window. `[animation]` sets the fade

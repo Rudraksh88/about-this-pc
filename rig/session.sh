@@ -16,7 +16,7 @@ shot idle
 { echo "abs 218 138"; echo "sleep 400"; } | $FAKE > "$OUT/fake.log" 2>&1
 sleep 0.6
 shot hover-lights
-{ echo "abs 362 587"; echo "sleep 400"; } | $FAKE >> "$OUT/fake.log" 2>&1
+{ echo "abs 362 590"; echo "sleep 400"; } | $FAKE >> "$OUT/fake.log" 2>&1
 sleep 0.6
 shot hover-button
 grep -E "VmRSS|VmHWM" /proc/$app/status > "$OUT/mem.txt"

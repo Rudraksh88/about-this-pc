@@ -13,9 +13,9 @@ sleep 2
 ABOUT_THIS_PC_TRACE=1 WAYLAND_DEBUG=${WDEBUG:-0} "$BIN" --no-single --config "$R/test-config.toml" > "$OUT/app.log" 2>&1 &
 app=$!
 sleep 2.5
-{ echo "abs 362 587"; echo "sleep 300"; } | $FAKE > "$OUT/fake.log" 2>&1
+{ echo "abs 362 590"; echo "sleep 300"; } | $FAKE > "$OUT/fake.log" 2>&1
 shot hover-button
-{ echo "abs 362 587"; echo "sleep 100"; echo "press"; echo "sleep 80"; echo "release"; echo "sleep 600"; } | $FAKE >> "$OUT/fake.log" 2>&1
+{ echo "abs 362 590"; echo "sleep 100"; echo "press"; echo "sleep 80"; echo "release"; echo "sleep 600"; } | $FAKE >> "$OUT/fake.log" 2>&1
 # The link: centred, first footer line.
 { echo "abs 362 625"; echo "sleep 200"; echo "press"; echo "sleep 60"; echo "release"; echo "sleep 400"; } | $FAKE >> "$OUT/fake.log" 2>&1
 shot hover-link

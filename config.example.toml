@@ -10,7 +10,7 @@
 # yours: {model} {model_full} {model_code} {vendor} {chassis} {cpu} {cores}
 # {threads} {gpu} {memory} {disk} {serial} {os_name} {os_version}
 # {os_pretty} {os_home_url} {os_doc_url} {os_support_url} {kernel}
-# {plasma} {desktop} {hostname} {uptime} {storage} {battery} {display}
+# {kernel_short} {plasma} {desktop} {hostname} {uptime} {storage} {battery} {display}
 # {inches} {resolution}. A row or line whose placeholder has no value on
 # this machine is hidden. {{ and }} are literal braces.
 
@@ -62,15 +62,15 @@
 # label = "More Info…"
 # command = "kinfocenter"     # started with an activation token, so it gets focus
 # close_after = false
-# height = 24
+# height = 23
 # padding_x = 13
 # min_width = 92
-# radius = 8
+# radius = 80           # larger than half the height: a capsule
 
 [footer]
-# link = "{os_name} Documentation"         # "" hides it
+# link = "{os_name}"                       # "" hides it
 # link_command = "xdg-open '{os_doc_url}'"
-# lines = ["{desktop} on Linux {kernel}", "{hostname}"]
+# lines = ["{desktop} on Linux {kernel_short}", "{hostname}"]
 
 [appearance]
 # mode = "auto"        # auto: dark glass over dark backdrops, light over light
@@ -86,20 +86,20 @@
 # fill = "#1f1f21"
 # fill_opacity = 0.42
 # outline = "#141414"     # keep it a little off black: Better Blur DX keys pure black as shadow
-# outline_opacity = 0.38
+# outline_opacity = 0.3
 # outline_center = 0.45   # outline across top/bottom as a share of the sides
 # rim_intensity = 0.65
-# title = { light = 0.86, veil = 0.5 }
+# title = { light = 0.8, veil = 0.5 }
 # subtitle = { light = 0.40, veil = 0.10 }
-# label = { light = 0.82, veil = 0.42 }
+# label = { light = 0.80, veil = 0.42 }
 # value = { light = 0.48, veil = 0.12 }
-# button = { light = 0.86, veil = 0.45 }
+# button = { light = 0.8, veil = 0.45 }
 # footer = { light = 0.32, veil = 0.06 }
 # link = { light = 0.34, veil = 0.08 }
 # button_fill = "#ffffff"
 # button_fill_opacity = 0.10
 # button_rim_light = 0.16      # the pill's crisp rim
-# button_glow_light = 0.06     # and the glow under it
+# button_glow_light = 0.022    # and the glow under it
 # button_outline_opacity = 0.20
 # button_hover_light = 0.05
 # button_press_light = 0.11
@@ -116,36 +116,38 @@
 # subtitle = { dark = 0.30 }
 # label = { dark = 0.70 }
 # value = { dark = 0.40 }
-# button = { dark = 0.82 }
+# button = { dark = 0.95 }
 # footer = { dark = 0.30 }
-# link = { dark = 0.32 }
+# link = { dark = 0.25 }
 # button_fill = "#000000"
-# button_fill_opacity = 0.09
+# button_fill_opacity = 0.0
 # button_rim_light = 0.14
-# button_glow_light = 0.05
-# button_outline_opacity = 0.10
-# shadow_opacity = 0.8
+# button_glow_light = 0.018
+# button_outline_opacity = 0.30
+# shadow_opacity = 0.7
 
 [typography]
 # font = "auto"          # SF Pro when installed, else the Plasma UI font; any fontconfig family
 # tracking = "auto"      # Apple's per-size tracking for SF; "none"
 # features = []          # OpenType features, e.g. ["ss04", "cv03"]
-# title_size = 24
-# title_weight = 700     # variable fonts take any weight
+# smoothing = 0.12       # stem dilation, device px, for strong inks (macOS font smoothing)
+# smoothing_faint = 0.28 # and for faint grey inks, which macOS dilates more
+# title_size = 22
+# title_weight = 780     # variable fonts take any weight
 # title_baseline = 253
-# subtitle_size = 12
+# subtitle_size = 10
 # subtitle_weight = 400
 # subtitle_gap = 19
-# spec_size = 13
-# label_weight = 510    # SF Medium
-# value_weight = 400
+# spec_size = 11
+# label_weight = 420
+# value_weight = 450
 # spec_pitch = 16
 # specs_gap = 33.5
 # label_right = -21.5    # label column's right edge, from the centre
 # value_left = -11       # value column's left edge, from the centre
 # button_size = 13
-# button_weight = 500
-# button_gap = 22.5
+# button_weight = 400
+# button_gap = 24.75
 # footer_size = 11
 # footer_weight = 400
 # footer_pitch = 14.5
@@ -159,8 +161,8 @@
 # rim_light = 0.328
 # glow_depth = 30.7
 # glow_light = 0.04
-# bell_ends = 0.45
-# bell_peak = 1.15
+# bell_ends = 0.65
+# bell_peak = 1.1
 # outline_width = 1.0
 # device_px_lines = true # outline and rim widths count device pixels: a crisp hairline
 # outline_corner_reach = 0.3
@@ -178,9 +180,9 @@
 [traffic_lights]
 # style = "glass"        # the SBE decoration's glass faces; or "flat"
 # diameter = 14
-# first_center_x = 16
-# center_y = 16
-# pitch = 23
+# first_center_x = 18
+# center_y = 17
+# pitch = 22
 # minimize_enabled = false   # macOS disables minimise and zoom here
 
 # Pointer feedback fades, ms.

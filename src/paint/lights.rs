@@ -115,26 +115,72 @@ fn edge_alpha(e: EdgeLight, r: f32, scale: f32, mirrored: bool, x: f32, y: f32) 
     a0 + (a1 - a0) * f
 }
 
-/// The face's premultiplied colour at a point inside the circle.
-fn face(l: &Light, r: f32, scale: f32, x: f32, y: f32) -> [f32; 4] {
+/// The ring macOS draws round its lights in the light appearance: a dark
+/// band about a device pixel and a half wide just inside the edge, whose
+/// strength runs from full at the sides to a floor by 65 degrees up or
+/// down, a little more below than above (measured off macOS 27: 0.7 at 20
+/// degrees, 0.5 at 40, 0.2 at 60; 0.1 at the top, 0.2 at the bottom).
+fn light_ring(r: f32, scale: f32, x: f32, y: f32) -> f32 {
+    let e = r * scale - (x * x + y * y).sqrt() * scale; // device px inside the edge
+    let band = (1.0 - (e - 0.7).abs() / 0.85).clamp(0.0, 1.0);
+    if band <= 0.0 {
+        return 0.0;
+    }
+    let angle = y.abs().atan2(x.abs()).to_degrees();
+    let floor = if y > 0.0 { 0.22 } else { 0.1 };
+    band * (floor + (1.0 - floor) * (1.0 - angle / 65.0).clamp(0.0, 1.0))
+}
+
+/// A light on light glass, as macOS 27 draws them: a soft coral red (or a
+/// pale grey disc when muted) under the dark side-weighted ring.
+fn face_on_light(l: &Light, r: f32, scale: f32, x: f32, y: f32) -> [f32; 4] {
     let t = ((y + r) / (2.0 * r)).clamp(0.0, 1.0);
-    let muted_gain = if l.light >= 0.0 { 1.0 + MUTED_HOVER_LIGHT * l.light } else { 1.0 + MUTED_PRESS_SHADE * l.light };
-    if l.muted && l.on_light {
-        let o = 0.13 * muted_gain;
-        let a = o * (0.85 + (0.575 - 0.85) * t);
-        let mut c = [0.0, 0.0, 0.0, a];
-        // The ring: a band one device px wide at the rim.
-        let d = r - (x * x + y * y).sqrt();
-        let ring = (1.0 - (d * scale - 0.25).max(0.0)).clamp(0.0, 1.0) * 0.16;
-        c[3] = ring + c[3] * (1.0 - ring);
-        if !l.flat {
-            let s = 0.22 * edge_alpha(MUTED_RIM_EDGE, r, scale, true, x, y);
-            for ch in 0..4 {
-                c[ch] = s + c[ch] * (1.0 - s);
-            }
+    let ring = if l.flat { 0.0 } else { light_ring(r, scale, x, y) };
+    if l.muted {
+        let gain = if l.light >= 0.0 { 1.0 + MUTED_HOVER_LIGHT * l.light } else { 1.0 + MUTED_PRESS_SHADE * l.light };
+        // Black with a breath of blue, 0.075 at the top to 0.05 below.
+        let a = 0.088 * gain * (0.85 + (0.45 - 0.85) * t);
+        let mut c = [0.0, 0.0, 0.1 * a, a];
+        let k = 0.27 * ring;
+        for ch in 0..4 {
+            c[ch] = [0.0, 0.0, 0.0, 1.0][ch] * k + c[ch] * (1.0 - k);
         }
         return c;
     }
+    // Coral, lighter towards the bottom (top, middle, bottom).
+    let (top, mid, bottom) = (rgb(235, 116, 104), rgb(233, 126, 115), rgb(232, 158, 149));
+    let mut c = if t < 0.5 {
+        let u = t / 0.5;
+        [top[0] + (mid[0] - top[0]) * u, top[1] + (mid[1] - top[1]) * u, top[2] + (mid[2] - top[2]) * u]
+    } else {
+        let u = (t - 0.5) / 0.5;
+        [mid[0] + (bottom[0] - mid[0]) * u, mid[1] + (bottom[1] - mid[1]) * u, mid[2] + (bottom[2] - mid[2]) * u]
+    };
+    if l.light < 0.0 {
+        for ch in c.iter_mut() {
+            *ch *= 1.0 + PRESS_SHADE * l.light;
+        }
+    } else if l.light > 0.0 {
+        for ch in c.iter_mut() {
+            *ch = (*ch + HOVER_LIGHT * 0.6 * l.light).min(1.0);
+        }
+    }
+    // The ring: a deep red over the coral at up to 0.62.
+    let k = 0.8 * ring;
+    let deep = rgb(165, 5, 5);
+    for ch in 0..3 {
+        c[ch] = deep[ch] * k + c[ch] * (1.0 - k);
+    }
+    [c[0], c[1], c[2], 1.0]
+}
+
+/// The face's premultiplied colour at a point inside the circle.
+fn face(l: &Light, r: f32, scale: f32, x: f32, y: f32) -> [f32; 4] {
+    if l.on_light && (l.muted || l.hue == Hue::Red) {
+        return face_on_light(l, r, scale, x, y);
+    }
+    let t = ((y + r) / (2.0 * r)).clamp(0.0, 1.0);
+    let muted_gain = if l.light >= 0.0 { 1.0 + MUTED_HOVER_LIGHT * l.light } else { 1.0 + MUTED_PRESS_SHADE * l.light };
     if l.muted {
         // whiteTint(): white at the muted opacity times the fill's alpha,
         // lit or dimmed by hover and press, with white rims laid over.

@@ -80,7 +80,10 @@ pub fn gather() -> Values {
     put("os_doc_url", os.get("DOCUMENTATION_URL").cloned());
     put("os_support_url", os.get("SUPPORT_URL").cloned());
 
-    put("kernel", kernel());
+    let kernel = kernel();
+    // "7.2.14" of "7.2.14-arch1-1".
+    put("kernel_short", kernel.as_deref().map(|k| k.split(['-', '+']).next().unwrap_or(k).to_owned()));
+    put("kernel", kernel);
     let plasma = plasma_version();
     put("desktop", Some(desktop(plasma.as_deref())));
     put("plasma", plasma);

@@ -85,8 +85,8 @@ pub struct Scene {
     shadow: Option<(f32, Vec<u8>)>,
     /// The button label and link, rasterised once per scale so hover
     /// frames never touch the font.
-    button_raster: Option<(f32, Raster)>,
-    link_raster: Option<(f32, Raster)>,
+    button_raster: Option<((f32, f32, f32), Raster)>,
+    link_raster: Option<((f32, f32, f32), Raster)>,
 }
 
 /// Shrinks `text` with a trailing ellipsis until it fits `max` logical px.
@@ -381,6 +381,15 @@ impl Scene {
         x >= x0 - r && x <= x0 + 2.0 * t.pitch * self.zoom + r && (y - y0).abs() <= r
     }
 
+    /// Stem dilation for text in `ink`: faint inks more, as macOS's font
+    /// smoothing does.
+    fn dilation(&self, ink: Ink) -> f32 {
+        let ty = &self.cfg.typography;
+        let strength = if ink.dark > 0.0 { ink.dark } else { ink.light };
+        let t = ((strength - 0.3) / 0.4).clamp(0.0, 1.0);
+        ty.smoothing_faint + (ty.smoothing - ty.smoothing_faint) * t
+    }
+
     /// The card's edge at `scale`: outline and rim on whole device pixels.
     fn edge(&self, scheme: &Scheme, scale: f32) -> Edge {
         let g = &self.cfg.glass;
@@ -458,30 +467,36 @@ impl Scene {
 
         let origin = (o.round() as i32, o.round() as i32);
         let cw = self.card_w;
+        let d = |ink: Ink| self.dilation(ink);
+        let (dt, ds, dl, dv, df) = (d(scheme.title), d(scheme.subtitle), d(scheme.label), d(scheme.value), d(scheme.footer));
         if let Some((run, base)) = &self.title {
-            self.fonts.draw(frame, run, (cw - run.width) / 2.0, *base, scale, origin, scheme.title);
+            self.fonts.draw(frame, run, (cw - run.width) / 2.0, *base, scale, origin, scheme.title, dt);
         }
         if let Some((run, base)) = &self.subtitle {
-            self.fonts.draw(frame, run, (cw - run.width) / 2.0, *base, scale, origin, scheme.subtitle);
+            self.fonts.draw(frame, run, (cw - run.width) / 2.0, *base, scale, origin, scheme.subtitle, ds);
         }
         for (i, row) in self.rows.iter().enumerate() {
             let base = self.first_row + self.pitch * i as f32;
-            self.fonts.draw(frame, &row.label, self.label_x - row.label.width, base, scale, origin, scheme.label);
-            self.fonts.draw(frame, &row.value, self.value_x, base, scale, origin, scheme.value);
+            self.fonts.draw(frame, &row.label, self.label_x - row.label.width, base, scale, origin, scheme.label, dl);
+            self.fonts.draw(frame, &row.value, self.value_x, base, scale, origin, scheme.value, dv);
         }
         for (run, x, base) in &self.lines {
-            self.fonts.draw(frame, run, *x, *base, scale, origin, scheme.footer);
+            self.fonts.draw(frame, run, *x, *base, scale, origin, scheme.footer, df);
         }
-        if self.button_raster.as_ref().is_none_or(|r| r.0 != scale)
+        // The widget labels are cached per scale and appearance.
+        let key = (scale, scheme.button.light + scheme.button.dark * 2.0, scheme.link.light + scheme.link.dark * 2.0);
+        if self.button_raster.as_ref().is_none_or(|r| r.0 != key)
             && let Some((run, rect)) = &self.button
         {
             let base = rect.y + rect.h / 2.0 + self.button_cap / 2.0;
-            self.button_raster = Some((scale, self.fonts.raster(run, rect.x + (rect.w - run.width) / 2.0, base, scale, origin)));
+            let r = self.fonts.raster(run, rect.x + (rect.w - run.width) / 2.0, base, scale, origin, self.dilation(scheme.button));
+            self.button_raster = Some((key, r));
         }
-        if self.link_raster.as_ref().is_none_or(|r| r.0 != scale)
+        if self.link_raster.as_ref().is_none_or(|r| r.0 != key)
             && let Some((run, x, base)) = &self.link
         {
-            self.link_raster = Some((scale, self.fonts.raster(run, *x, *base, scale, origin)));
+            let r = self.fonts.raster(run, *x, *base, scale, origin, self.dilation(scheme.link));
+            self.link_raster = Some((key, r));
         }
         self.fonts.release();
         lap("text");
@@ -522,7 +537,9 @@ impl Scene {
         let on_light = scheme.label.dark > 0.0;
         if all || which.contains(&Hit::Close) {
             let t = &self.cfg.traffic_lights;
-            let r = t.diameter / 2.0 * z;
+            // Whole device pixels: a radius of whole pixels round a centre
+            // on a pixel corner keeps the rims crisp.
+            let r = (t.diameter / 2.0 * z * scale).round() / scale;
             let flat = t.style == "flat";
             let lights = [
                 (Hue::Red, true, a.close, Glyph::Close),
@@ -541,7 +558,7 @@ impl Scene {
                     flat,
                     on_light,
                 };
-                lights::paint(frame, cx * scale, cy * scale, r, scale, &light);
+                lights::paint(frame, (cx * scale).round(), (cy * scale).round(), r, scale, &light);
             }
         }
         if (all || which.contains(&Hit::Button))
@@ -560,8 +577,12 @@ impl Scene {
                 lift = 0.0;
             }
             let fill = [bc[0] * ba, bc[1] * ba, bc[2] * ba, ba];
-            let radius = (b.radius * z).min(rect.h / 2.0);
-            let sq = Squircle::new(rect.w, rect.h, radius, self.cfg.window.squircle_k);
+            // On whole device pixels, so its rim and outline are as crisp as
+            // the card's (a pill at y 452.7 smeared both over two rows).
+            let (bx, by) = (((self.margin + rect.x) * scale).round(), ((self.margin + rect.y) * scale).round());
+            let (bw, bh) = ((rect.w * scale).round() / scale, (rect.h * scale).round() / scale);
+            let radius = (b.radius * z).min(bh / 2.0);
+            let sq = Squircle::new(bw, bh, radius, self.cfg.window.squircle_k);
             let px = |w: f32| w.round().max(1.0) / scale;
             let oa = scheme.button_outline_opacity;
             // The Grid's header pill glass: a crisp rim, a short steep glow,
@@ -580,7 +601,7 @@ impl Scene {
                 outline_center: 0.34,
                 outline_corner_reach: 0.3,
             };
-            glass::paint(frame, (self.margin + rect.x) * scale, (self.margin + rect.y) * scale, sq, scale, fill, Some(&edge), lift);
+            glass::paint(frame, bx, by, sq, scale, fill, Some(&edge), lift);
             if let Some((_, r)) = &self.button_raster {
                 r.draw(frame, scheme.button, 1.0);
             }
