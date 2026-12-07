@@ -57,7 +57,8 @@ about-this-pc --info         # every value it found, by placeholder name
   widget on its own (`[animation]`: in 120 ms, out 240 ms; press 50 / 200
   ms). The traffic lights brighten or dim as SBE's do, their glyphs fade
   in across the group, "More Info…" lights up and its rim brightens, and
-  the link brightens.
+  the link brightens. Gaining or losing focus crossfades the shadow and
+  the traffic lights (`focus_ms`, 200 ms).
 - **Native behaviour.** The window drags from anywhere on its background,
   and right-clicking the background opens KWin's window menu. It has a fixed
   size. The shadow sits outside the window geometry, so KWin places, snaps

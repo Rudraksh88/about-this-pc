@@ -215,9 +215,10 @@
 # pitch = 22
 # minimize_enabled = false   # macOS disables minimise and zoom here
 
-# Pointer feedback fades, ms.
+# Fades, ms: pointer feedback, and focus.
 [animation]
 # hover_in_ms = 120
 # hover_out_ms = 240
 # press_in_ms = 50
 # press_out_ms = 200
+# focus_ms = 200      # shadow and traffic lights, gaining or losing focus; 0 cuts

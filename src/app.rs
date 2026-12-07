@@ -134,11 +134,13 @@ impl Faders {
     }
 }
 
-/// An appearance change crossfading: the old pixels and the new.
+/// A look change crossfading (appearance, focus): the old pixels and the
+/// new, over `ms`.
 struct Fade {
     from: Vec<u8>,
     to: Vec<u8>,
     start: Instant,
+    ms: f32,
 }
 
 struct App {
@@ -175,6 +177,8 @@ struct App {
     exit: bool,
 
     active: bool,
+    /// The window has been active at least once.
+    focused_once: bool,
     hover: Hit,
     pressed: Hit,
     lights_hover: bool,
@@ -336,6 +340,7 @@ pub fn run(scene: Scene, listener: Option<UnixListener>) {
         configured: false,
         exit: false,
         active: true,
+        focused_once: false,
         hover: Hit::None,
         pressed: Hit::None,
         lights_hover: false,
@@ -441,19 +446,26 @@ impl App {
         if want == self.light {
             return;
         }
-        let fade_ms = a.fade_ms;
-        // The old look is what the compositor shows now.
+        let ms = a.fade_ms as f32;
+        self.crossfade(ms, |app| app.light = want);
+    }
+
+    /// Applies `change` to the look and crossfades to it over `ms` from
+    /// what the compositor shows now (mid-fade, that is the mix on
+    /// screen); a cut when `ms` is 0 or nothing is shown yet.
+    fn crossfade(&mut self, ms: f32, change: impl FnOnce(&mut App)) {
         let from = self.attached.and_then(|id| self.bufs.iter().find(|b| b.id == id)).map(|b| b.map.to_vec());
-        self.light = want;
+        change(self);
         self.base_key = None;
+        self.fade = None;
         if let Some(from) = from
-            && fade_ms > 0
+            && ms > 0.0
         {
             let (w, h) = self.scene.device_size(self.scale());
             if from.len() == w * h * 4 {
                 let mut to = vec![0u8; w * h * 4];
                 self.paint_full(&mut to, w, h);
-                self.fade = Some(Fade { from, to, start: Instant::now() });
+                self.fade = Some(Fade { from, to, start: Instant::now(), ms });
             }
         }
         self.render();
@@ -540,9 +552,25 @@ impl App {
         let shown = others.iter().find(|b| Some(b.id) == attached_id).map(|b| &b.map[..]);
         let stale = target.version != self.version;
         let map = &mut target.map[..];
-        if let Some(fade) = &self.fade {
-            let ms = self.scene.cfg.appearance.fade_ms.max(1) as f32;
-            let p = (fade.start.elapsed().as_secs_f32() * 1000.0 / ms).min(1.0);
+        if let Some(fade) = &mut self.fade {
+            // Widgets that moved meanwhile (a hover) are repainted into the
+            // new look, so they keep animating under the fade.
+            let which = std::mem::take(&mut self.dirty);
+            if !which.is_empty() {
+                let bgr = self.format == wl_shm::Format::Argb8888;
+                let mut frame = Frame::new(w, h, &mut fade.to, bgr);
+                for (hit, r, px) in &self.patches {
+                    if which.contains(hit) {
+                        frame.write_rect(*r, px);
+                    }
+                }
+                let scheme = crate::scheme_for(&self.scene.cfg, self.light).clone();
+                self.scene.widgets(&mut frame, scale, &scheme, self.active, &self.faders.values(), &which);
+            }
+            let p = (fade.start.elapsed().as_secs_f32() * 1000.0 / fade.ms.max(1.0)).min(1.0);
+            if std::env::var_os("ABOUT_THIS_PC_TRACE").is_some() {
+                eprintln!("fade {p:.2} (active {}, light {})", self.active, self.light);
+            }
             if p < 1.0 {
                 crate::paint::mix(&fade.from, &fade.to, p * p * (3.0 - 2.0 * p), map);
             } else {
@@ -795,12 +823,21 @@ impl WindowHandler for App {
         }
         let active = configure.is_activated();
         if active != self.active {
-            self.active = active;
-            if !active {
-                self.hover = Hit::None;
-                self.lights_hover = false;
-                self.faders = Faders::default();
-            }
+            // The shadow and the traffic lights crossfade between focused
+            // and unfocused. KWin maps the window inactive and activates it
+            // a few ms later: until it has had focus once, cut, or every
+            // launch would fade in from the inactive look.
+            let ms = if self.focused_once { self.scene.cfg.animation.focus_ms } else { 0.0 };
+            self.focused_once |= active;
+            self.crossfade(ms, |app| {
+                app.active = active;
+                if !active {
+                    app.hover = Hit::None;
+                    app.lights_hover = false;
+                    app.faders = Faders::default();
+                }
+            });
+            return;
         }
         // The card is a fixed size; a configure only needs answering.
         if self.base_key == Some((self.scale120, self.integer_scale, self.light, self.active)) {

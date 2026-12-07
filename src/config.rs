@@ -613,8 +613,8 @@ impl Default for TrafficLights {
     }
 }
 
-/// Fades for pointer feedback, ms: in when the pointer arrives or the
-/// button goes down, out when it leaves or comes up.
+/// Fades, ms. Pointer feedback: in when the pointer arrives or the button
+/// goes down, out when it leaves or comes up.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Animation {
@@ -622,11 +622,14 @@ pub struct Animation {
     pub hover_out_ms: f32,
     pub press_in_ms: f32,
     pub press_out_ms: f32,
+    /// The crossfade of the shadow and traffic lights when the window gains
+    /// or loses focus; 0 cuts.
+    pub focus_ms: f32,
 }
 
 impl Default for Animation {
     fn default() -> Self {
-        Animation { hover_in_ms: 120.0, hover_out_ms: 240.0, press_in_ms: 50.0, press_out_ms: 200.0 }
+        Animation { hover_in_ms: 120.0, hover_out_ms: 240.0, press_in_ms: 50.0, press_out_ms: 200.0, focus_ms: 200.0 }
     }
 }
 
