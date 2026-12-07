@@ -99,6 +99,15 @@ pub struct Device {
     /// The illustration's screen: "wallpaper" (Plasma's, cached small),
     /// "gradient", or a colour like "#3a7bd5".
     pub screen: String,
+    /// For your own image: its display's rectangle [x, y, w, h] in the
+    /// image's pixels. That part of the image should be transparent
+    /// (tools/device-cutout.py makes it so); `screen` shows through it.
+    /// Empty: the image as it is.
+    pub screen_rect: Vec<f32>,
+    /// Corner radius of that rectangle, image pixels.
+    pub screen_radius: f32,
+    /// A faint glare across the screen, top left towards the middle.
+    pub screen_glare: f32,
 }
 
 impl Default for Device {
@@ -112,6 +121,9 @@ impl Default for Device {
             image_top: 93.0,
             illustration: "auto".into(),
             screen: "wallpaper".into(),
+            screen_rect: Vec::new(),
+            screen_radius: 0.0,
+            screen_glare: 0.16,
         }
     }
 }

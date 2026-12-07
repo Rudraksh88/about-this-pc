@@ -115,6 +115,79 @@ impl<'a> Reader<'a> {
         }
         Some(v)
     }
+    /// Skips one complete value of the signature starting at `sig[*i]`.
+    fn skip(&mut self, sig: &[u8], i: &mut usize) -> Option<()> {
+        let c = *sig.get(*i)?;
+        *i += 1;
+        match c {
+            b'y' => self.pos += 1,
+            b'n' | b'q' => {
+                self.align(2);
+                self.pos += 2;
+            }
+            b'b' | b'i' | b'u' | b'h' => {
+                self.u32()?;
+            }
+            b'x' | b't' | b'd' => {
+                self.f64()?;
+            }
+            b's' | b'o' => {
+                self.str()?;
+            }
+            b'g' => {
+                self.sig()?;
+            }
+            b'v' => {
+                let inner = self.sig()?;
+                let mut j = 0;
+                self.skip(inner.as_bytes(), &mut j)?;
+            }
+            b'a' => {
+                let len = self.u32()? as usize;
+                let elem = *sig.get(*i)?;
+                self.align(match elem {
+                    b'x' | b't' | b'd' | b'(' | b'{' => 8,
+                    b'n' | b'q' => 2,
+                    b'y' | b'g' | b'v' => 1,
+                    _ => 4,
+                });
+                self.pos += len;
+                // Step over the element type in the signature.
+                *i = type_end(sig, *i)?;
+            }
+            b'(' | b'{' => {
+                self.align(8);
+                let close = if c == b'(' { b')' } else { b'}' };
+                while *sig.get(*i)? != close {
+                    self.skip(sig, i)?;
+                }
+                *i += 1;
+            }
+            _ => return None,
+        }
+        (self.pos <= self.data.len()).then_some(())
+    }
+
+    /// `a{sv}`: the string-valued entries (others are skipped).
+    pub fn string_dict(&mut self) -> Option<Vec<(String, String)>> {
+        let len = self.u32()? as usize;
+        self.align(8);
+        let end = self.pos + len;
+        let mut out = Vec::new();
+        while self.pos < end {
+            self.align(8);
+            let key = self.str()?;
+            let vsig = self.sig()?;
+            if vsig == "s" {
+                out.push((key, self.str()?));
+            } else {
+                let mut j = 0;
+                self.skip(vsig.as_bytes(), &mut j)?;
+            }
+        }
+        Some(out)
+    }
+
     /// `ad`: the elements are 8-aligned even when the array is empty.
     pub fn doubles(&mut self) -> Option<Vec<f64>> {
         let len = self.u32()? as usize;
@@ -125,6 +198,22 @@ impl<'a> Reader<'a> {
             v.push(self.f64()?);
         }
         Some(v)
+    }
+}
+
+/// Index just past the complete type starting at `sig[i]`.
+fn type_end(sig: &[u8], i: usize) -> Option<usize> {
+    match *sig.get(i)? {
+        b'a' => type_end(sig, i + 1),
+        open @ (b'(' | b'{') => {
+            let close = if open == b'(' { b')' } else { b'}' };
+            let mut j = i + 1;
+            while *sig.get(j)? != close {
+                j = type_end(sig, j)?;
+            }
+            Some(j + 1)
+        }
+        _ => Some(i + 1),
     }
 }
 
@@ -310,10 +399,14 @@ impl Bus {
 
     /// Sends a method call; returns its serial. `sig` describes `body`.
     pub fn call(&mut self, dest: &str, path: &str, iface: &str, member: &str, sig: &str, body: &[u8]) -> io::Result<u32> {
+        self.call_flags(dest, path, iface, member, sig, body, 0)
+    }
+
+    fn call_flags(&mut self, dest: &str, path: &str, iface: &str, member: &str, sig: &str, body: &[u8], flags: u8) -> io::Result<u32> {
         self.serial += 1;
         let serial = self.serial;
         let mut h = Writer::default();
-        h.buf.extend_from_slice(&[b'l', METHOD_CALL, 0, 1]);
+        h.buf.extend_from_slice(&[b'l', METHOD_CALL, flags, 1]);
         h.buf.extend_from_slice(&(body.len() as u32).to_le_bytes());
         h.buf.extend_from_slice(&serial.to_le_bytes());
         h.buf.extend_from_slice(&[0; 4]); // fields length, filled in below
@@ -351,6 +444,24 @@ impl Bus {
         Ok(serial)
     }
 
+    /// A method call answered within `timeout`, other messages dropped:
+    /// for a fresh connection used once. NO_AUTO_START: a service that is
+    /// not running answers with an error at once instead of being started.
+    pub fn call_blocking(&mut self, dest: &str, path: &str, iface: &str, member: &str, sig: &str, body: &[u8], timeout: Duration) -> Option<Message> {
+        const NO_AUTO_START: u8 = 0x2;
+        let serial = self.call_flags(dest, path, iface, member, sig, body, NO_AUTO_START).ok()?;
+        self.sock.set_nonblocking(false).ok()?;
+        self.sock.set_read_timeout(Some(timeout)).ok()?;
+        let deadline = Instant::now() + timeout;
+        let mut reply = None;
+        while reply.is_none() && Instant::now() < deadline {
+            let Ok(msgs) = self.read_blocking() else { break };
+            reply = msgs.into_iter().find(|m| m.reply_serial == Some(serial));
+        }
+        let _ = self.sock.set_nonblocking(true);
+        reply.filter(|m| m.kind == METHOD_RETURN)
+    }
+
     pub fn add_match(&mut self, rule: &str) -> io::Result<u32> {
         let mut w = Writer::default();
         w.str(rule);
@@ -376,6 +487,38 @@ mod tests {
         assert_eq!(r.str().as_deref(), Some("app"));
         assert_eq!(r.f64(), Some(0.5));
         assert_eq!(r.u32(), Some((-3i32) as u32));
+    }
+
+    #[test]
+    fn string_dicts_skip_other_values() {
+        // a{sv}: {"Blur": <false>, "Image": <"file:///w.jpg">, "Color": <(uint32 7,)>}
+        let mut entries = Writer::default();
+        let entry = |w: &mut Writer, key: &str, sig: &str, val: &dyn Fn(&mut Writer)| {
+            w.align(8);
+            w.str(key);
+            w.sig(sig);
+            val(w);
+        };
+        entry(&mut entries, "Blur", "b", &|w| {
+            w.u32(0);
+        });
+        entry(&mut entries, "Image", "s", &|w| {
+            w.str("file:///w.jpg");
+        });
+        entry(&mut entries, "Color", "(u)", &|w| {
+            w.align(8);
+            w.u32(7);
+        });
+        // The dict's entries start 8-aligned after the length; the test
+        // body starts at 0, so pad the length to 8 too.
+        let mut body = Writer::default();
+        body.u32(entries.buf.len() as u32);
+        body.align(8);
+        let off = body.buf.len();
+        body.buf.extend_from_slice(&entries.buf);
+        assert_eq!(off, 8);
+        let d = Reader::new(&body.buf).string_dict().unwrap();
+        assert_eq!(d, vec![("Image".to_owned(), "file:///w.jpg".to_owned())]);
     }
 
     #[test]

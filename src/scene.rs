@@ -460,7 +460,12 @@ impl Scene {
         if self.image.as_ref().is_none_or(|c| c.0 != scale) {
             let (iw, ih) = ((ib.w * scale).round() as usize, (ib.h * scale).round() as usize);
             let d = &self.cfg.device;
-            self.image = art::device_image(&d.image, &d.illustration, &d.screen, iw, ih).map(|i| (scale, i));
+            let hole = match d.screen_rect[..] {
+                [x, y, w, h] => Some([x, y, w, h, d.screen_radius]),
+                _ => None,
+            };
+            let screen = art::Screen { spec: &d.screen, glare: d.screen_glare };
+            self.image = art::device_image(&d.image, &d.illustration, &screen, hole, iw, ih).map(|i| (scale, i));
         }
         if let Some((_, img)) = &self.image {
             frame.blit(((self.margin + ib.x) * scale).round() as i32, ((self.margin + ib.y) * scale).round() as i32, img.w, img.h, &img.px);

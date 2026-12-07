@@ -102,9 +102,23 @@ fn fit(img: Image, w: usize, h: usize) -> Image {
     out
 }
 
+/// The display hole of a user's image: x, y, w, h and corner radius in
+/// the image's own pixels.
+pub type Hole = [f32; 5];
+
+/// What the device image shows on its display.
+pub struct Screen<'a> {
+    /// "wallpaper", "gradient" or a colour.
+    pub spec: &'a str,
+    /// Strength of the faint glare across the glass.
+    pub glare: f32,
+}
+
 /// The image from `path` (or the illustration), fitted into a `w` x `h`
-/// device px box, keeping its aspect, centred.
-pub fn device_image(path: &str, illustration: &str, screen: &str, w: usize, h: usize) -> Option<Image> {
+/// device px box, keeping its aspect, centred. With a `hole`, the screen
+/// content is painted where the image's display is and the image laid
+/// over it, so it shows through the (transparent) display.
+pub fn device_image(path: &str, illustration: &str, screen: &Screen, hole: Option<Hole>, w: usize, h: usize) -> Option<Image> {
     if path == "none" || w == 0 || h == 0 {
         return None;
     }
@@ -112,7 +126,33 @@ pub fn device_image(path: &str, illustration: &str, screen: &str, w: usize, h: u
         let p = expand_home(path);
         let is_svg = p.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg") || e.eq_ignore_ascii_case("svgz"));
         let img = if is_svg { svg_via_rsvg(&p, w, h)? } else { decode_raster(&p)? };
-        let out = fit(img, w, h);
+        let (iw, ih) = (img.w as f32, img.h as f32);
+        let photo = fit(img, w, h);
+        let out = match hole {
+            Some(hl) => {
+                // Where fit() put the image: its scale and offset.
+                let k = (w as f32 / iw).min(h as f32 / ih);
+                let (dw, dh) = (((iw * k).round()).clamp(1.0, w as f32), ((ih * k).round()).clamp(1.0, h as f32));
+                let (kx, ky) = (dw / iw, dh / ih);
+                let (ox, oy) = (((w as f32 - dw) / 2.0).floor(), ((h as f32 - dh) / 2.0).floor());
+                // Bled 1.5 px under the bezel: two antialiased edges meeting
+                // on one pixel cover less than all of it, and the glass would
+                // show through as a light hairline round the screen.
+                const BLEED: f32 = 1.5;
+                let rect = (
+                    ox + hl[0] * kx - BLEED,
+                    oy + hl[1] * ky - BLEED,
+                    hl[2] * kx + 2.0 * BLEED,
+                    hl[3] * ky + 2.0 * BLEED,
+                    hl[4] * kx + BLEED,
+                );
+                let mut out = Image { w, h, px: vec![0; w * h * 4] };
+                paint_screen(&mut out, rect, screen);
+                over(&mut out, &photo);
+                out
+            }
+            None => photo,
+        };
         trim_heap();
         return Some(out);
     }
@@ -122,6 +162,41 @@ pub fn device_image(path: &str, illustration: &str, screen: &str, w: usize, h: u
         _ => !matches!(chassis().as_str(), "laptop" | "tablet"),
     };
     Some(illustration_image(desktop, screen, w, h))
+}
+
+/// `top` laid over `base` (both premultiplied, same size).
+fn over(base: &mut Image, top: &Image) {
+    for (b, t) in base.px.chunks_exact_mut(4).zip(top.px.chunks_exact(4)) {
+        let k = 255 - t[3] as u32;
+        for ch in 0..4 {
+            b[ch] = (t[ch] as u32 + (b[ch] as u32 * k + 127) / 255).min(255) as u8;
+        }
+    }
+}
+
+/// The screen content in a rounded rect (device px: x, y, w, h, radius),
+/// antialiased, with the glare.
+fn paint_screen(img: &mut Image, (x0, y0, rw, rh, r): (f32, f32, f32, f32, f32), screen: &Screen) {
+    let (cw, ch) = ((rw.ceil() as usize).max(1), (rh.ceil() as usize).max(1));
+    let content = screen_content(screen.spec, cw, ch);
+    let sq = super::glass::Squircle::new(rw, rh, r, 0.5523);
+    for y in (y0.floor().max(0.0) as usize)..((y0 + rh).ceil() as usize).min(img.h) {
+        for x in (x0.floor().max(0.0) as usize)..((x0 + rw).ceil() as usize).min(img.w) {
+            let (lx, ly) = (x as f32 + 0.5 - x0, y as f32 + 0.5 - y0);
+            let cov = (sq.depth(lx, ly) + 0.5).clamp(0.0, 1.0);
+            if cov <= 0.0 {
+                continue;
+            }
+            let (ix, iy) = ((lx as usize).min(cw - 1), (ly as usize).min(ch - 1));
+            let c = &content[(iy * cw + ix) * 4..(iy * cw + ix) * 4 + 4];
+            let g = ((0.62 - (lx / rw * 0.75 + ly / rh * 0.55)) * screen.glare).max(0.0);
+            let p = &mut img.px[(y * img.w + x) * 4..(y * img.w + x) * 4 + 4];
+            for k in 0..3 {
+                p[k] = ((c[k] as f32 / 255.0 + g).min(1.0) * cov * 255.0 + 0.5) as u8;
+            }
+            p[3] = (cov * 255.0 + 0.5) as u8;
+        }
+    }
 }
 
 fn chassis() -> String {
@@ -240,9 +315,9 @@ impl Canvas {
 }
 
 /// The screen hole: x, y, w, h and corner radius, design units.
-type Screen = (f32, f32, f32, f32, f32);
+type ScreenBox = (f32, f32, f32, f32, f32);
 
-fn draw_laptop(c: &mut Canvas) -> Screen {
+fn draw_laptop(c: &mut Canvas) -> ScreenBox {
     // Lid: a thin light rim round a dark body, a near-black panel border
     // and a camera; a hinge shadow under it.
     c.rect((13.8, 1.6, 140.2, 80.6), (5.2, 5.2), (0.0, 0.0), 1.0, |_, _| rgb(0x5a5a60));
@@ -262,7 +337,7 @@ fn draw_laptop(c: &mut Canvas) -> Screen {
     (17.2, 5.0, 119.6, 73.8, 2.0)
 }
 
-fn draw_desktop(c: &mut Canvas) -> Screen {
+fn draw_desktop(c: &mut Canvas) -> ScreenBox {
     // A thin-bezel display on a neck and a flat foot.
     c.fill((63.5, 64.0, 90.5, 82.5), 1.0, |x, y| {
         let t = (y - 64.0) / 18.5;
@@ -280,19 +355,20 @@ fn draw_desktop(c: &mut Canvas) -> Screen {
     (24.3, 3.3, 105.4, 61.4, 1.4)
 }
 
-fn illustration_image(is_desktop: bool, screen: &str, w: usize, h: usize) -> Image {
+fn illustration_image(is_desktop: bool, screen: &Screen, w: usize, h: usize) -> Image {
     let s = (w as f32 / VIEW_W).min(h as f32 / VIEW_H);
     let mut c = Canvas { w, h, px: vec![[0.0; 4]; w * h], s, ox: (w as f32 - VIEW_W * s) / 2.0, oy: (h as f32 - VIEW_H * s) / 2.0 };
     let (sx, sy, sw, sh, sr) = if is_desktop { draw_desktop(&mut c) } else { draw_laptop(&mut c) };
     // The screen, from content sized to it in device px.
     let (iw, ih) = (((sw * s).ceil() as usize).max(1), ((sh * s).ceil() as usize).max(1));
-    let content = screen_content(screen, iw, ih);
+    let content = screen_content(screen.spec, iw, ih);
+    let glare = screen.glare;
     c.rect((sx, sy, sx + sw, sy + sh), (sr, sr), (sr, sr), 1.0, |x, y| {
         let ix = (((x - sx) * s) as usize).min(iw - 1);
         let iy = (((y - sy) * s) as usize).min(ih - 1);
         let p = &content[(iy * iw + ix) * 4..(iy * iw + ix) * 4 + 4];
         // A faint glare across the glass, top left towards the middle.
-        let g = ((0.62 - ((x - sx) / sw * 0.75 + (y - sy) / sh * 0.55)) * 0.16).max(0.0);
+        let g = ((0.62 - ((x - sx) / sw * 0.75 + (y - sy) / sh * 0.55)) * glare).max(0.0);
         [
             (p[0] as f32 / 255.0 + g).min(1.0),
             (p[1] as f32 / 255.0 + g).min(1.0),
@@ -335,8 +411,10 @@ fn wallpaper(w: usize, h: usize) -> Option<Vec<u8>> {
     let mtime = std::fs::metadata(&src).ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
     let key = format!("{}\t{mtime}\t{w}x{h}", src.display());
     let cache = cache_dir()?;
-    let png_path = cache.join("screen.png");
-    let key_path = cache.join("screen.key");
+    // One file per size: the illustration's and a photo's screens differ,
+    // and one shared file made every switch decode the full wallpaper.
+    let png_path = cache.join(format!("screen-{w}x{h}.png"));
+    let key_path = cache.join(format!("screen-{w}x{h}.key"));
     if std::fs::read_to_string(&key_path).ok().as_deref() == Some(key.as_str())
         && let Some(img) = decode_raster(&png_path)
         && img.w == w
@@ -364,7 +442,24 @@ fn wallpaper(w: usize, h: usize) -> Option<Vec<u8>> {
     if write_png(&png_path, &small, w, h).is_ok() {
         let _ = std::fs::write(&key_path, key);
     }
+    prune_screens(&cache, 6);
     Some(small)
+}
+
+/// Keeps the `keep` most recent screen thumbnails.
+fn prune_screens(dir: &Path, keep: usize) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let mut pngs: Vec<(std::time::SystemTime, PathBuf)> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("screen-")) && p.extension().is_some_and(|e| e == "png"))
+        .filter_map(|p| Some((std::fs::metadata(&p).ok()?.modified().ok()?, p)))
+        .collect();
+    pngs.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, p) in pngs.into_iter().skip(keep) {
+        let _ = std::fs::remove_file(p.with_extension("key"));
+        let _ = std::fs::remove_file(p);
+    }
 }
 
 pub fn write_png(path: &Path, rgba: &[u8], w: usize, h: usize) -> std::io::Result<()> {
@@ -377,36 +472,96 @@ pub fn write_png(path: &Path, rgba: &[u8], w: usize, h: usize) -> std::io::Resul
     Ok(())
 }
 
-/// The first desktop containment's `org.kde.image` wallpaper. A directory is
-/// a wallpaper package: its largest image.
+/// The primary screen's wallpaper in the current activity: asked of
+/// plasmashell (`org.kde.PlasmaShell.wallpaper(0)`, the live config),
+/// else read from its config file for the current activity, else the first
+/// desktop on screen 0 there. A directory is a wallpaper package: its
+/// largest image.
 fn plasma_wallpaper() -> Option<PathBuf> {
+    let image = live_wallpaper().or_else(|| config_wallpaper(current_activity().as_deref()))?;
+    let p = expand_home(&image);
+    if p.is_file() {
+        return Some(p);
+    }
+    if p.is_dir() {
+        let mut best: Option<(u64, PathBuf)> = None;
+        for e in std::fs::read_dir(p.join("contents/images")).ok()?.flatten() {
+            let n = e.file_name().to_string_lossy().into_owned();
+            let px = n.split(['x', '.']).take(2).filter_map(|v| v.parse::<u64>().ok()).product::<u64>();
+            if best.as_ref().is_none_or(|b| px > b.0) {
+                best = Some((px, e.path()));
+            }
+        }
+        return best.map(|b| b.1);
+    }
+    None
+}
+
+const BUS_WAIT: std::time::Duration = std::time::Duration::from_millis(150);
+
+fn live_wallpaper() -> Option<String> {
+    let mut bus = crate::dbus::Bus::session(BUS_WAIT).ok()?;
+    let mut w = crate::dbus::Writer::default();
+    w.u32(0);
+    let reply = bus.call_blocking("org.kde.plasmashell", "/PlasmaShell", "org.kde.PlasmaShell", "wallpaper", "u", &w.buf, BUS_WAIT)?;
+    let dict = crate::dbus::Reader::new(&reply.body).string_dict()?;
+    dict.into_iter().find(|(k, _)| k == "Image").map(|(_, v)| v).filter(|v| !v.is_empty())
+}
+
+fn current_activity() -> Option<String> {
+    let mut bus = crate::dbus::Bus::session(BUS_WAIT).ok()?;
+    let reply = bus.call_blocking(
+        "org.kde.ActivityManager",
+        "/ActivityManager/Activities",
+        "org.kde.ActivityManager.Activities",
+        "CurrentActivity",
+        "",
+        &[],
+        BUS_WAIT,
+    )?;
+    crate::dbus::Reader::new(&reply.body).str()
+}
+
+/// From plasma-org.kde.plasma.desktop-appletsrc: the `org.kde.image`
+/// wallpaper of the desktop containment on screen 0 in `activity`, else of
+/// the first desktop containment on screen 0.
+fn config_wallpaper(activity: Option<&str>) -> Option<String> {
     let home = PathBuf::from(std::env::var_os("HOME")?);
     let text = std::fs::read_to_string(home.join(".config/plasma-org.kde.plasma.desktop-appletsrc")).ok()?;
-    let mut in_group = false;
+    struct C {
+        activity: String,
+        desktop: bool,
+        screen0: bool,
+        image: Option<String>,
+    }
+    let mut cs: std::collections::BTreeMap<String, C> = Default::default();
+    let mut group = String::new();
     for line in text.lines() {
         let l = line.trim();
         if l.starts_with('[') {
-            in_group = l.ends_with("[Wallpaper][org.kde.image][General]");
+            group = l.to_owned();
             continue;
         }
-        if in_group && let Some(v) = l.strip_prefix("Image=") {
-            let p = expand_home(v);
-            if p.is_file() {
-                return Some(p);
+        let Some(rest) = group.strip_prefix("[Containments][") else { continue };
+        let Some((id, tail)) = rest.split_once(']') else { continue };
+        let c = cs.entry(id.to_owned()).or_insert(C { activity: String::new(), desktop: false, screen0: false, image: None });
+        if tail.is_empty() {
+            if let Some(v) = l.strip_prefix("activityId=") {
+                c.activity = v.to_owned();
+            } else if l == "formfactor=0" {
+                c.desktop = true;
+            } else if l == "lastScreen=0" {
+                c.screen0 = true;
             }
-            if p.is_dir() {
-                let images = p.join("contents/images");
-                let mut best: Option<(u64, PathBuf)> = None;
-                for e in std::fs::read_dir(images).ok()?.flatten() {
-                    let n = e.file_name().to_string_lossy().into_owned();
-                    let px = n.split(['x', '.']).take(2).filter_map(|v| v.parse::<u64>().ok()).product::<u64>();
-                    if best.as_ref().is_none_or(|b| px > b.0) {
-                        best = Some((px, e.path()));
-                    }
-                }
-                return best.map(|b| b.1);
-            }
+        } else if tail == "[Wallpaper][org.kde.image][General]"
+            && let Some(v) = l.strip_prefix("Image=")
+        {
+            c.image = Some(v.to_owned());
         }
     }
-    None
+    let candidates = || cs.values().filter(|c| c.desktop && c.screen0 && c.image.is_some());
+    activity
+        .and_then(|a| candidates().find(|c| c.activity == a))
+        .or_else(|| candidates().next())
+        .and_then(|c| c.image.clone())
 }

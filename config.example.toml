@@ -33,6 +33,12 @@
 # image_top = 93
 # illustration = "auto" # built-in drawing: auto (from DMI chassis), laptop, desktop
 # screen = "wallpaper"  # its screen: wallpaper (Plasma's), gradient, or "#3a7bd5"
+# Your own photo with its display cut out (tools/device-cutout.py makes one
+# from a product shot on white and prints these lines): the screen above
+# shows through the hole.
+# screen_rect = [87.32, 19.68, 624.61, 390.91]   # x, y, w, h in the image's pixels
+# screen_radius = 1.0
+# screen_glare = 0.16   # a faint glare across the glass; 0 for none
 
 [specs]
 # Rows, in order. Built-ins: processor graphics memory startup_disk serial os

@@ -387,7 +387,13 @@ where
 /// Before the first backdrop reading: guess from the wallpaper's brightness.
 fn initial_light(scene: &Scene) -> bool {
     let Some(dir) = crate::text::cache_dir() else { return false };
-    let Some(img) = crate::paint::art::decode_raster(&dir.join("screen.png")) else { return false };
+    // Any cached wallpaper thumbnail will do for a brightness guess.
+    let Some(png) = std::fs::read_dir(&dir).ok().and_then(|d| {
+        d.flatten().map(|e| e.path()).find(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("screen-")) && p.extension().is_some_and(|e| e == "png"))
+    }) else {
+        return false;
+    };
+    let Some(img) = crate::paint::art::decode_raster(&png) else { return false };
     let n = (img.w * img.h).max(1) as f32;
     let luma: f32 = img.px.chunks_exact(4).map(|p| (0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32) / 255.0).sum::<f32>() / n;
     luma >= scene.cfg.appearance.light_from

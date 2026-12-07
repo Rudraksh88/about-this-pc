@@ -78,7 +78,12 @@ Copy `config.example.toml` to `~/.config/about-this-pc/config.toml`
   JPEG or SVG; it is fitted into the 154 × 90 box. The built-in illustration
   is an original flat drawing of a laptop, or of a desktop display on a
   desktop chassis. Its screen shows your Plasma wallpaper, cached small in
-  `~/.cache/about-this-pc`.
+  `~/.cache/about-this-pc`. Your own photo can show it too:
+  `tools/device-cutout.py photo.png out.png --screen X,Y,W,H` makes a
+  product shot's white background transparent (matted edges), cuts its
+  display out, scales it down, and prints the `image`, `screen_rect` and
+  `screen_radius` lines. The window paints the screen under the photo,
+  bled under the bezel so no seam shows.
 - `[specs] show` sets the rows and their order. The built-in rows are
   `processor graphics memory startup_disk serial os`. The extras are
   `kernel desktop display hostname uptime storage battery cores model
