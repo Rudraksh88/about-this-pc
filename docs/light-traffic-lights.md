@@ -89,8 +89,12 @@ logical unit.
      glyph is the same see-through grey as its face, and it darkens with
      the ring when that light is hovered.
 
-   On a dark title bar the glyphs are SBE's: black at 0.5 on a live
-   light, and white at 0.7 on a muted one.
+   On a dark title bar, a live light's glyph uses the same colours,
+   replacing SBE's black at 0.5. The red face there is close to its
+   glyph's tint, so the red glyph is darker still: x 0.85 while only the
+   group is hovered, rising to x 0.95 as its own light lights up on
+   hover. A muted light's glyph there stays white at 0.7, in keeping with
+   its white glass.
 
 ## Constants
 
@@ -375,6 +379,8 @@ Notes for SBE:
   alpha is under 2.5%, so clipping it at the box edge is barely visible.
   Turn off clipping for the face if the decoration's paint rect allows.
 - **Glyphs.** On light title bars, draw them through `drawGlyph`, not
-  with `trafficLightGlyphPen`. The pen's black at 0.5, and `whiteTint`'s
-  white glyph, are for dark title bars. On light glass, white is close to
-  illegible on the pale grey.
+  with `trafficLightGlyphPen`. On light glass, `whiteTint`'s white glyph
+  is close to illegible on the pale grey. On dark title bars,
+  `trafficLightGlyphPen` can take the same tint: the glyph row of the
+  constants table, opaque, in place of black at 0.5. The muted white
+  glyph stays as it is there.

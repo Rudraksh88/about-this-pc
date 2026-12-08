@@ -39,10 +39,15 @@ const MUTED_PRESS_SHADE: f32 = 0.25;
 /// A muted light's glyph: white at this alpha in place of the face, as
 /// SBE's whiteTint() lifts a hovered glyph of an inactive window to white.
 const MUTED_GLYPH_ALPHA: f32 = 0.7;
-/// On light glass a glyph is its light's ring colour, this much of it (5%
-/// darker), so it carries the ring's tint: deep red, brown, green, or the
-/// disabled grey.
-const GLYPH_ON_LIGHT: f32 = 0.95;
+/// A live light's glyph (and, on light glass, a muted one's) is its
+/// light-glass ring colour, this much of it (5% darker), so it carries the
+/// ring's tint: deep red, red-brown, green, or the disabled grey.
+const GLYPH_SHADE: f32 = 0.95;
+/// On dark glass the red face is close to its glyph's tint, so the red
+/// glyph is darker still: this much with only the group hovered, and
+/// `RED_GLYPH_HOVER` with its own light hovered (and lit).
+const RED_GLYPH_GROUP: f32 = 0.85;
+const RED_GLYPH_HOVER: f32 = 0.95;
 const BLOOM_OFFSET: f32 = 0.692;
 const BLOOM_RADIUS: f32 = 0.771;
 const BLOOM_CORE: f32 = 0.452;
@@ -249,7 +254,7 @@ fn face_on_light(l: &Light, r: f32, x: f32, y: f32, glyph: f32) -> [f32; 4] {
         // Before the muted light turns translucent, so its glyph is the
         // same see-through grey and lights up with it on hover.
         for ch in 0..3 {
-            c[ch] += (spec.ring[ch] as f32 / 255.0 * GLYPH_ON_LIGHT - c[ch]) * glyph;
+            c[ch] += (spec.ring[ch] as f32 / 255.0 * GLYPH_SHADE - c[ch]) * glyph;
         }
     }
     if l.muted {
@@ -345,9 +350,10 @@ fn sd_box(x: f32, y: f32, dir: (f32, f32), half_len: f32, half_w: f32) -> f32 {
     (ou * ou + ov * ov).sqrt() + u.max(v).min(0.0)
 }
 
-/// The SBE glyphs in its 18-unit box, scaled 7/9 about the centre: black
-/// at 0.5 (white on a muted light; the ring's colour on light glass), a
-/// 1.7-unit pen with square caps. Returns coverage.
+/// The SBE glyphs in its 18-unit box, scaled 7/9 about the centre, a
+/// 1.7-unit pen with square caps. Returns coverage. They are drawn in the
+/// light-glass ring's colour (`GLYPH_SHADE`), or white at 0.7 on a muted
+/// light over dark glass.
 fn glyph(g: Glyph, r: f32, scale: f32, x: f32, y: f32) -> f32 {
     let u = r / 7.0 * 7.0 / 9.0; // logical px per glyph unit
     let pen = 9.0 / 7.0 * 1.7 * u;
@@ -416,11 +422,15 @@ pub fn paint(frame: &mut Frame, cx: f32, cy: f32, r: f32, scale: f32, l: &Light)
                     *ch = MUTED_GLYPH_ALPHA * k + *ch * (1.0 - k);
                 }
             } else if g > 0.0 {
-                let a = 0.5 * g * l.glyph_opacity;
+                // The same tinted glyph as on light glass, in place of the
+                // face (which is opaque here).
+                let k = g * l.glyph_opacity;
+                let ring = on_light(l).ring;
+                let lit = l.light.max(0.0);
+                let shade = GLYPH_SHADE * if l.hue == Hue::Red { RED_GLYPH_GROUP + (RED_GLYPH_HOVER - RED_GLYPH_GROUP) * lit } else { 1.0 };
                 for ch in 0..3 {
-                    c[ch] *= 1.0 - a;
+                    c[ch] += (ring[ch] as f32 / 255.0 * shade - c[ch]) * k;
                 }
-                c[3] = a + c[3] * (1.0 - a);
             }
             // The disc over its glow, then over the frame.
             let k = 1.0 - c[3] * cov;
