@@ -21,8 +21,8 @@ use scene::{Anims, Scene};
 
 const USAGE: &str = "usage: about-this-pc [--config FILE] [--info] [--no-single]
        about-this-pc --render OUT.png [--scale S] [--appearance dark|light]
-                     [--backdrop IMAGE|#rrggbb] [--hover close|lights|button|link]
-                     [--press close|button|link] [--inactive]";
+                     [--backdrop IMAGE|#rrggbb] [--hover close|minimize|lights|button|link]
+                     [--press close|minimize|button|link] [--inactive]";
 
 pub static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
 
@@ -107,10 +107,10 @@ fn main() {
     if let Some(out) = render {
         let state = |s: &str, on: &str| if s == on || (on == "close" && s == "lights") { 1.0 } else { 0.0 };
         let mut a = Anims::default();
-        for (on, slot) in [("close", &mut a.close), ("button", &mut a.button), ("link", &mut a.link)] {
+        for (on, slot) in [("close", &mut a.close), ("minimize", &mut a.minimize), ("button", &mut a.button), ("link", &mut a.link)] {
             *slot = (state(&hover, on), state(&press, on));
         }
-        a.glyphs = if hover == "close" || hover == "lights" { 1.0 } else { 0.0 };
+        a.glyphs = if ["close", "minimize", "lights"].contains(&hover.as_str()) { 1.0 } else { 0.0 };
         headless(scene, &out, scale, &appearance, &backdrop, a, !inactive);
         return;
     }

@@ -28,16 +28,19 @@ about-this-pc --info         # every value it found, by placeholder name
   alpha and leaves the pure black drop shadow sharp. Without that capability
   it publishes `alpha-threshold`. Without the effect, it falls back to a 1-bit
   region rounded inwards, so the staircase stays under the outline.
-- **Glass traffic lights.** These are the Sierra Breeze Enhanced decoration's
-  glass faces (`drawMacSierraButtonFace`, the source the Ghostty and
-  Obsidian/Chromium buttons were generated from), computed per device
-  pixel. They have the same hue shift, bloom, glow, plus-lighter rims,
-  hover light, press shade, glyph pen and muted glass for disabled and
-  inactive states. Close is live. Minimise and zoom are disabled, as on
-  macOS. On light glass the lights are macOS 27's light-appearance ones,
-  measured off a screenshot: a coral red or a pale grey disc under a dark
-  plus-darker ring that is strongest at the sides and fades towards the
-  top and bottom. Lights and pill sit on whole device pixels.
+- **Glass traffic lights.** These are the Sierra Breeze Enhanced
+  decoration's glass faces (`drawMacSierraButtonFace`, the source the
+  Ghostty and Obsidian/Chromium buttons were generated from), computed per
+  device pixel. They have the same hue shift, bloom, glow, plus-lighter
+  rims, hover light, press shade, glyph pen and muted glass for disabled
+  and inactive states. Close and minimise are live; zoom is disabled,
+  since the card has one size. `[traffic_lights] order` sets their actions
+  left to right (macOS's close, minimise, zoom by default, which keeps the
+  two live lights together); the colours stay red, yellow, green. On light
+  glass the lights are macOS 27's light-appearance ones, measured off a
+  screenshot: a coral red or a pale grey disc under a dark plus-darker
+  ring that is strongest at the sides and fades towards the top and
+  bottom. Lights and pill sit on whole device pixels.
 - **Glass-light edge highlights.** This is the glass skill's
   `am_glassedge.frag`, ported to the CPU. It has a dark outline eased across
   the top and bottom, and a rim and exponential glow whose light swells to
@@ -110,7 +113,7 @@ Copy `config.example.toml` to `~/.config/about-this-pc/config.toml`
   (faint grey text more), which matches its ink to within a few percent
   without moving any advance.
 - `[glass]`, `[shadow]` and `[traffic_lights]`: the edge light, the
-  two-layer shadow, and the light style and geometry.
+  two-layer shadow, and the light style, order and geometry.
 - `[window] zoom` scales the whole window. `[animation]` sets the fade
   times.
 

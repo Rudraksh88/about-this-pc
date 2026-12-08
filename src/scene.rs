@@ -8,7 +8,7 @@
 //! px. Fonts take the point size as their design size (optical size and
 //! Apple's tracking) and the zoomed size as their pixel size.
 
-use crate::config::{Config, Ink, Scheme};
+use crate::config::{Config, Ink, LightKind, Scheme};
 use crate::info::{Values, expand};
 use crate::paint::art::{self, Image};
 use crate::paint::glass::{self, Edge, Squircle};
@@ -352,10 +352,14 @@ impl Scene {
             return Hit::None;
         }
         let r = (self.cfg.traffic_lights.diameter / 2.0 + 2.0) * self.zoom;
-        for (i, hit) in [Hit::Close, Hit::Minimize, Hit::Zoom].into_iter().enumerate() {
+        for (i, kind) in self.cfg.traffic_lights.order.into_iter().enumerate() {
             let (lx, ly) = self.light_center(i);
             if (x - lx).powi(2) + (y - ly).powi(2) <= r * r {
-                return hit;
+                return match kind {
+                    LightKind::Close => Hit::Close,
+                    LightKind::Minimize => Hit::Minimize,
+                    LightKind::Zoom => Hit::Zoom,
+                };
             }
         }
         if let Some((_, rect)) = &self.button
@@ -548,12 +552,15 @@ impl Scene {
             // on a pixel corner keeps the rims crisp.
             let r = (t.diameter / 2.0 * z * scale).round() / scale;
             let flat = t.style == "flat";
-            let lights = [
-                (Hue::Red, true, a.close, Glyph::Close),
-                (Hue::Yellow, t.minimize_enabled, a.minimize, Glyph::Minimize),
-                (Hue::Green, false, (0.0, 0.0), Glyph::Zoom),
-            ];
-            for (i, (hue, enabled, (hover, press), glyph)) in lights.into_iter().enumerate() {
+            // Red, yellow, green by position, as traffic lights are; the
+            // action (glyph, state) follows the configured order.
+            let hues = [Hue::Red, Hue::Yellow, Hue::Green];
+            for (i, (kind, hue)) in t.order.into_iter().zip(hues).enumerate() {
+                let (enabled, (hover, press), glyph) = match kind {
+                    LightKind::Close => (true, a.close, Glyph::Close),
+                    LightKind::Minimize => (t.minimize_enabled, a.minimize, Glyph::Minimize),
+                    LightKind::Zoom => (false, (0.0, 0.0), Glyph::Zoom),
+                };
                 let (cx, cy) = self.light_center(i);
                 let (hover, press) = if enabled { (ease(hover), ease(press)) } else { (0.0, 0.0) };
                 let light = Light {

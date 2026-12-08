@@ -596,8 +596,26 @@ pub struct TrafficLights {
     pub first_center_x: f32,
     pub center_y: f32,
     pub pitch: f32,
-    /// macOS disables both: About This Mac cannot be minimised or zoomed.
+    /// The lights' actions left to right. The colours stay red, yellow,
+    /// green by position; the glyph and state go with the action. macOS puts
+    /// minimise second, so with zoom disabled the two live lights sit
+    /// together; a decoration that puts maximise second would leave a dead
+    /// light between them.
+    pub order: [LightKind; 3],
+    /// Whether minimise is live. macOS's About This Mac disables it; this
+    /// window can be minimised. Zoom stays disabled: the card has one size.
     pub minimize_enabled: bool,
+}
+
+/// A traffic light by its action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LightKind {
+    Close,
+    #[serde(alias = "minimise")]
+    Minimize,
+    #[serde(alias = "maximize", alias = "maximise")]
+    Zoom,
 }
 
 impl Default for TrafficLights {
@@ -608,7 +626,8 @@ impl Default for TrafficLights {
             first_center_x: 18.0,
             center_y: 17.0,
             pitch: 22.0,
-            minimize_enabled: false,
+            order: [LightKind::Close, LightKind::Minimize, LightKind::Zoom],
+            minimize_enabled: true,
         }
     }
 }
@@ -675,6 +694,10 @@ pub fn parse(text: &str) -> Result<Config, String> {
         }
     }
     let mut cfg: Config = toml::Value::Table(table).try_into().map_err(|e: toml::de::Error| e.to_string())?;
+    let order = cfg.traffic_lights.order;
+    if order[0] == order[1] || order[1] == order[2] || order[0] == order[2] {
+        return Err("traffic_lights.order: name close, minimize and zoom once each".into());
+    }
     for (i, base) in [Scheme::dark(), Scheme::light()].into_iter().enumerate() {
         let Some(patch) = &patches[i] else { continue };
         let toml::Value::Table(mut t) = toml::Value::try_from(&base).map_err(|e| e.to_string())? else { continue };
@@ -716,6 +739,14 @@ mod tests {
         assert_eq!(cfg.appearance.light.title.dark, 0.9);
         assert_eq!(cfg.appearance.light.label.dark, Scheme::light().label.dark);
         assert_eq!(cfg.appearance.dark.fill_opacity, 0.5);
+    }
+
+    #[test]
+    fn light_order() {
+        let cfg = parse("[traffic_lights]\norder = [\"close\", \"maximize\", \"minimise\"]\n").unwrap();
+        assert_eq!(cfg.traffic_lights.order, [LightKind::Close, LightKind::Zoom, LightKind::Minimize]);
+        assert!(parse("[traffic_lights]\norder = [\"close\", \"close\", \"zoom\"]\n").is_err());
+        assert!(parse("[traffic_lights]\norder = [\"close\", \"zoom\"]\n").is_err());
     }
 
     #[test]

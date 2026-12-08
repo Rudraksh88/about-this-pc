@@ -213,7 +213,8 @@
 # first_center_x = 18
 # center_y = 17
 # pitch = 22
-# minimize_enabled = false   # macOS disables minimise and zoom here
+# order = ["close", "minimize", "zoom"]   # actions left to right; colours stay red, yellow, green
+# minimize_enabled = true    # zoom is always disabled: the card has one size
 
 # Fades, ms: pointer feedback, and focus.
 [animation]
