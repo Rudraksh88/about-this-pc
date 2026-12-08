@@ -264,7 +264,8 @@ fn glyph(g: Glyph, r: f32, scale: f32, x: f32, y: f32) -> f32 {
             let b = sd_box(x, y, (s, -s), half, pen * 0.5);
             aa(a.min(b))
         }
-        Glyph::Minimize => aa(sd_box(x, y, (1.0, 0.0), 4.0 * u, pen * 0.5)),
+        // 5% wider than SBE's 8 units, which reads a touch short here.
+        Glyph::Minimize => aa(sd_box(x, y, (1.0, 0.0), 4.2 * u, pen * 0.5)),
         Glyph::Zoom => {
             // Two triangles pointing apart (SBE's unchecked maximise).
             // Signed distance to a triangle of either winding.
