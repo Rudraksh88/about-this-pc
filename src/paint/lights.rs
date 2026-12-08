@@ -33,6 +33,9 @@ const PRESS_SHADE: f32 = 0.08;
 const MUTED_OPACITY: f32 = 0.2;
 const MUTED_HOVER_LIGHT: f32 = 0.47;
 const MUTED_PRESS_SHADE: f32 = 0.25;
+/// A muted light's glyph: white at this alpha in place of the face, as
+/// SBE's whiteTint() lifts a hovered glyph of an inactive window to white.
+const MUTED_GLYPH_ALPHA: f32 = 0.7;
 const BLOOM_OFFSET: f32 = 0.692;
 const BLOOM_RADIUS: f32 = 0.771;
 const BLOOM_CORE: f32 = 0.452;
@@ -246,7 +249,8 @@ fn sd_box(x: f32, y: f32, dir: (f32, f32), half_len: f32, half_w: f32) -> f32 {
 }
 
 /// The SBE glyphs in its 18-unit box, scaled 7/9 about the centre: black
-/// at 0.5, a 1.7-unit pen with square caps. Returns coverage.
+/// at 0.5 (white on a muted light), a 1.7-unit pen with square caps.
+/// Returns coverage.
 fn glyph(g: Glyph, r: f32, scale: f32, x: f32, y: f32) -> f32 {
     let u = r / 7.0 * 7.0 / 9.0; // logical px per glyph unit
     let pen = 9.0 / 7.0 * 1.7 * u;
@@ -300,7 +304,12 @@ pub fn paint(frame: &mut Frame, cx: f32, cy: f32, r: f32, scale: f32, l: &Light)
             let (x, y) = (dxd / scale, dyd / scale);
             let mut c = face(l, r, scale, x, y);
             let g = if l.glyph_opacity > 0.0 { glyph(l.glyph, r, scale, x, y) } else { 0.0 };
-            if g > 0.0 {
+            if g > 0.0 && l.muted {
+                let k = g * l.glyph_opacity;
+                for ch in c.iter_mut() {
+                    *ch = MUTED_GLYPH_ALPHA * k + *ch * (1.0 - k);
+                }
+            } else if g > 0.0 {
                 let a = 0.5 * g * l.glyph_opacity;
                 for ch in 0..3 {
                     c[ch] *= 1.0 - a;

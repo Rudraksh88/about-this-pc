@@ -721,7 +721,7 @@ impl App {
     fn retarget(&mut self) {
         let on = |b: bool| if b { 1.0 } else { 0.0 };
         let (h, p) = (self.hover, self.pressed);
-        let glyphs = self.lights_hover && self.active;
+        let glyphs = self.lights_hover;
         let f = &mut self.faders;
         f.close.0.target = on(h == Hit::Close);
         f.close.1.target = on(p == Hit::Close && h == Hit::Close);
