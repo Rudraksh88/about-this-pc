@@ -37,10 +37,11 @@ about-this-pc --info         # every value it found, by placeholder name
   since the card has one size. `[traffic_lights] order` sets their actions
   left to right (macOS's close, minimise, zoom by default, which keeps the
   two live lights together); the colours stay red, yellow, green. On light
-  glass the lights are macOS 27's light-appearance ones, measured off a
-  screenshot: a coral red or a pale grey disc under a dark plus-darker
-  ring that is strongest at the sides and fades towards the top and
-  bottom. Lights and pill sit on whole device pixels.
+  glass the lights are macOS 27's light-appearance ones, fitted per pixel
+  to its 2x screenshots (within 3/255 rms): each hue's own gradient under
+  a dark ring that is strongest at the sides, a soft glow of its colour
+  spilling below, and a translucent grey disc when disabled. Lights and
+  pill sit on whole device pixels.
 - **Glass-light edge highlights.** This is the glass skill's
   `am_glassedge.frag`, ported to the CPU. It has a dark outline eased across
   the top and bottom, and a rim and exponential glow whose light swells to

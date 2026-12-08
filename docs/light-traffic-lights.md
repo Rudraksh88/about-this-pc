@@ -1,0 +1,328 @@
+# Light-appearance traffic lights
+
+This is the spec and implementation of the traffic lights that About This
+PC draws on light glass. They are macOS 27's light-appearance lights,
+fitted pixel by pixel to its screenshots. The dark-appearance lights are a
+different design: the Sierra Breeze Enhanced glass faces
+(`drawMacSierraButtonFace` and `macGlass` in `breezebutton.cpp`). Kustom
+Sierra Breeze Enhanced has no light-appearance version of those, so this
+file is written to be ported there as well. The C++ below is
+self-contained, and it has been checked against the same screenshots.
+
+## Sources
+
+The fit uses two 2x screenshots, each with a white title bar:
+
+- `27-Golden-Gate-TextEdit.png`: all three lights live.
+- `27-Golden-Gate-iPhone-Mirroring-Settings.png`: close live, minimise and
+  zoom disabled.
+
+Outside the window, both PNGs are transparent. Inside it, they are opaque.
+
+Geometry measured off both shots (pt = 2 device px):
+
+| | |
+|---|---|
+| Diameter | 14 pt (radius `r` = 7 pt) |
+| Centres from the window's left edge | 16, 39, 62 pt (pitch 23 pt) |
+| Centre from the window's top edge | 16 pt |
+| Centre placement at 2x | on a pixel corner |
+
+## Model
+
+Every quantity below is per device pixel, evaluated at the pixel centre.
+`x` and `y` are measured from the light's centre in logical units, with
+`y` growing downward. `d = hypot(x, y)`, and `scale` is device px per
+logical unit.
+
+1. **Coverage.** `cov = clamp((r - d) * scale + 0.5, 0, 1)`.
+2. **Gradient.** `t = clamp((y + r) / 2r, 0, 1)`, which is 0 at the top
+   and 1 at the bottom. The colour is a piecewise-linear interpolation of
+   seven stops at `t` = 0.08, 0.2, 0.35, 0.5, 0.65, 0.8 and 0.92. It is
+   held flat beyond the first and last stop.
+3. **Hover and press** (hues only). For `light` in -1..1 (1 hovered, -1
+   pressed):
+   - hovered: each channel gains `0.096 * light` (`HOVER_LIGHT` 0.16 x 0.6);
+   - pressed: each channel is scaled by `1 + 0.08 * light`.
+
+   This happens before the ring is applied.
+4. **Ring.** A dark band just inside the edge, strongest at the sides.
+   - `e = 1 - d / r` is the share of the radius in from the edge.
+   - `band = clamp(1 - (e - full) / (none - full), 0, 1)`: 1 up to
+     `full` in from the edge, 0 by `none`.
+   - `angle` is the angle from the horizontal, 0..90 degrees.
+   - `floor` is `floor_top` above the centre and `floor_bottom` below it.
+   - `k = band * (floor + (1 - floor) * clamp(1 - angle / fade, 0, 1))`.
+   - `colour += (ring - colour) * k`.
+5. **Glow** (hues only). The light's colour spills softly onto the title
+   bar, mostly below the light. It is the disc, `GLOW_RADIUS` radii wide
+   and `GLOW_OFFSET` radii lower, blurred by a Gaussian of `GLOW_SIGMA`
+   radii:
+   - `dg = hypot(x, y - 0.0949 r)`
+   - `a = 0.196 * 0.5 * erfc((dg - 1.0653 r) / (0.1054 r * sqrt 2))`
+   - `glow = (glow_colour * a, a)`, premultiplied.
+
+   Paint out to 1.5 `r` (`REACH`): by then the glow's alpha is below
+   0.02%.
+6. **Disabled** (and every light of an inactive window). The fitted
+   colour is a grey over white, but the light itself is translucent:
+   black, leaning slightly blue, at the alpha that darkens white to that
+   grey.
+   - `alpha = 1 - R`
+   - premultiplied `(0, G - R, B - R, alpha)`
+   - hover scales alpha and colour by `1 + 0.47 * light`, press by
+     `1 + 0.25 * light`.
+
+   Over glass, the backdrop then shows through, as it does on macOS.
+7. **Compositing.** `out = face * cov + glow * (1 - face_alpha * cov)`.
+   This puts the disc over its own glow; then draw `out` over the title
+   bar.
+
+Glyphs are not part of the fit, because the screenshots show none. Both
+appearances use the SBE glyphs (`glyph()` in `src/paint/lights.rs`):
+
+- **Live light:** black at 0.5, laid over the face.
+- **Muted light** (inactive window, hovered): white at 0.7, replacing the
+  face.
+
+## Constants
+
+Colours are sRGB 0-255, over white.
+
+| | Red | Yellow | Green | Disabled |
+|---|---|---|---|---|
+| stop 0.08 | 254 111 101 | 252 186 42 | 96 207 41 | 245 246 248 |
+| stop 0.2 | 253 111 101 | 252 188 42 | 102 208 51 | 242 242 246 |
+| stop 0.35 | 251 113 104 | 253 192 42 | 112 210 66 | 239 240 241 |
+| stop 0.5 | 250 125 116 | 254 200 52 | 129 214 89 | 241 242 245 |
+| stop 0.65 | 248 135 128 | 254 207 63 | 146 219 111 | 244 245 247 |
+| stop 0.8 | 247 142 135 | 255 212 68 | 156 222 124 | 245 246 248 |
+| stop 0.92 | 247 140 132 | 255 211 66 | 154 221 121 | 244 245 247 |
+| ring | 188 0 0 | 146 34 0 | 1 78 0 | 165 165 170 |
+| glow | 249 119 111 | 247 182 104 | 133 197 106 | none |
+
+| Ring geometry | Hues | Disabled |
+|---|---|---|
+| full (share of r) | 0.063 | 0.0651 |
+| none (share of r) | 0.1266 | 0.1303 |
+| fade (degrees) | 51.2 | 63.4 |
+| floor_top | 0.085 | 0.151 |
+| floor_bottom | 0.157 | 0.225 |
+
+Glow: alpha 0.196, offset 0.0949 r, sigma 0.1054 r, radius 1.0653 r.
+
+The ring and glow geometry is shared by the three hues. Fitting it to
+each hue separately barely helps: yellow's rms goes from 2.96 to
+2.91/255, and green's from 2.70 to 2.67/255.
+
+## Accuracy
+
+The model was rendered at 2x (`r` = 7, `scale` = 2, centre on a pixel
+corner) over white and compared with the screenshots over a 48 x 48 px
+crop of each light:
+
+| | rms /255 | max /255 |
+|---|---|---|
+| Red | 2.6 | 44 |
+| Yellow | 2.9 | 43 |
+| Green | 2.7 | 36 |
+| Disabled | 1.3 | 8 |
+
+The maximum errors come from one or two pixels at the far left and right
+of the ring. There, macOS's ring is a darker, redder hairline (yellow's
+outermost side pixel is `9e0a0a`) than a single blended colour can give.
+
+## Implementations
+
+- **Rust:** `src/paint/lights.rs`. The pieces are `face_on_light` (steps
+  2-4 and 6), `glow_on_light` (step 5), `paint` (steps 1 and 7, plus the
+  glyph) and the `ON_LIGHT_*` constants. In `src/scene.rs`,
+  `widget_rects` widens the lights' repaint patch to `REACH` radii, so the
+  base under the glow is restored before each hover frame.
+- **Refit:** `tools/fit-lights.py ACTIVE.png DISABLED.png`. It re-derives
+  every constant above from the screenshots, and needs numpy and Pillow.
+  Run it on hover or pressed shots to fit those states, with `--cx` and
+  `--cy` set to the light centres.
+
+### C++ (for Kustom Sierra Breeze Enhanced)
+
+`maclight.h` has plain float maths, with no Qt and nothing allocated per
+pixel:
+
+```cpp
+// macOS 27 light-appearance traffic lights, fitted per pixel to 2x
+// screenshots (see docs/light-traffic-lights.md in about-this-pc).
+// Pure float maths, no Qt: call macLightPixel() per device pixel and
+// composite the result (premultiplied RGBA, 0..1) over the title bar.
+#pragma once
+#include <algorithm>
+#include <cmath>
+
+namespace MacLight {
+
+enum class Kind { Red, Yellow, Green, Disabled };
+
+struct Ring { float full, none, fadeDeg, floorTop, floorBottom; };
+struct Spec {
+    unsigned char stops[7][3]; // sRGB over white, top to bottom
+    unsigned char ring[3];
+    bool glows;
+    unsigned char glow[3];
+    Ring geometry;
+};
+
+constexpr float Stops[7] = {0.08f, 0.2f, 0.35f, 0.5f, 0.65f, 0.8f, 0.92f};
+constexpr Ring HueRing{0.063f, 0.1266f, 51.2f, 0.085f, 0.157f};
+constexpr Spec Red{{{254, 111, 101}, {253, 111, 101}, {251, 113, 104}, {250, 125, 116}, {248, 135, 128}, {247, 142, 135}, {247, 140, 132}},
+                   {188, 0, 0}, true, {249, 119, 111}, HueRing};
+constexpr Spec Yellow{{{252, 186, 42}, {252, 188, 42}, {253, 192, 42}, {254, 200, 52}, {254, 207, 63}, {255, 212, 68}, {255, 211, 66}},
+                      {146, 34, 0}, true, {247, 182, 104}, HueRing};
+constexpr Spec Green{{{96, 207, 41}, {102, 208, 51}, {112, 210, 66}, {129, 214, 89}, {146, 219, 111}, {156, 222, 124}, {154, 221, 121}},
+                     {1, 78, 0}, true, {133, 197, 106}, HueRing};
+constexpr Spec Disabled{{{245, 246, 248}, {242, 242, 246}, {239, 240, 241}, {241, 242, 245}, {244, 245, 247}, {245, 246, 248}, {244, 245, 247}},
+                        {165, 165, 170}, false, {0, 0, 0}, {0.0651f, 0.1303f, 63.4f, 0.151f, 0.225f}};
+
+constexpr float GlowAlpha = 0.196f, GlowOffset = 0.0949f, GlowSigma = 0.1054f, GlowRadius = 1.0653f;
+constexpr float Reach = 1.5f;      // paint out to this many radii (the glow)
+constexpr float HoverLight = 0.16f * 0.6f, PressShade = 0.08f;
+constexpr float DisabledHoverGain = 0.47f, DisabledPressGain = 0.25f;
+
+inline const Spec &spec(Kind k)
+{
+    switch (k) {
+    case Kind::Red: return Red;
+    case Kind::Yellow: return Yellow;
+    case Kind::Green: return Green;
+    default: return Disabled;
+    }
+}
+
+// Premultiplied RGBA of the light at a device pixel centre.
+// x, y: from the light's centre, logical px (device px / dpr).
+// r: radius, logical px.  dpr: device pixels per logical px.
+// light: 0 at rest, 1 hovered, -1 pressed (animate between).
+inline void macLightPixel(Kind kind, float x, float y, float r, float dpr, float light, float out[4])
+{
+    const Spec &s = spec(kind);
+    const bool disabled = kind == Kind::Disabled;
+    const float d = std::sqrt(x * x + y * y);
+    const float cov = std::clamp((r - d) * dpr + 0.5f, 0.0f, 1.0f);
+
+    // Glow: the disc GlowRadius radii wide, GlowOffset radii lower, blurred.
+    float glow[4] = {0, 0, 0, 0};
+    if (s.glows) {
+        const float dy = y - GlowOffset * r;
+        const float dg = std::sqrt(x * x + dy * dy);
+        const float a = GlowAlpha * 0.5f * std::erfc((dg - GlowRadius * r) / (GlowSigma * r * float(M_SQRT2)));
+        for (int c = 0; c < 3; ++c) glow[c] = s.glow[c] / 255.0f * a;
+        glow[3] = a;
+    }
+    if (cov <= 0.0f) {
+        std::copy(glow, glow + 4, out);
+        return;
+    }
+
+    // Gradient down the disc.
+    const float t = std::clamp((y + r) / (2 * r), 0.0f, 1.0f);
+    int i = 0;
+    while (i < 7 && Stops[i] < t) ++i;
+    int a = i == 0 ? 0 : (i == 7 ? 6 : i - 1), b = i == 7 ? 6 : i;
+    const float u = (a == b) ? 0.0f : (t - Stops[a]) / (Stops[b] - Stops[a]);
+    float col[3];
+    for (int c = 0; c < 3; ++c) col[c] = (s.stops[a][c] + (s.stops[b][c] - s.stops[a][c]) * u) / 255.0f;
+    if (!disabled) {
+        for (float &v : col) v = light < 0 ? v * (1 + PressShade * light) : std::min(1.0f, v + HoverLight * light);
+    }
+
+    // Ring: full near the edge, strongest at the sides.
+    const Ring &g = s.geometry;
+    const float e = 1.0f - d / r;
+    const float band = std::clamp(1.0f - (e - g.full) / (g.none - g.full), 0.0f, 1.0f);
+    const float angle = std::atan2(std::fabs(y), std::fabs(x)) * 180.0f / float(M_PI);
+    const float floor = y < 0 ? g.floorTop : g.floorBottom;
+    const float k = band * (floor + (1 - floor) * std::clamp(1.0f - angle / g.fadeDeg, 0.0f, 1.0f));
+    for (int c = 0; c < 3; ++c) col[c] += (s.ring[c] / 255.0f - col[c]) * k;
+
+    float face[4];
+    if (disabled) {
+        // Grey over white, made translucent: black (leaning blue) at the
+        // alpha that darkens white to it, so the title bar shows through.
+        const float gain = light >= 0 ? 1 + DisabledHoverGain * light : 1 + DisabledPressGain * light;
+        const float al = std::min(1.0f, (1 - col[0]) * gain);
+        const float sc = al / std::max(1e-4f, 1 - col[0]);
+        face[0] = 0;
+        face[1] = std::max(0.0f, col[1] - col[0]) * sc;
+        face[2] = std::max(0.0f, col[2] - col[0]) * sc;
+        face[3] = al;
+    } else {
+        face[0] = col[0]; face[1] = col[1]; face[2] = col[2]; face[3] = 1;
+    }
+    // Disc (coverage-weighted) over its glow.
+    const float rest = 1 - face[3] * cov;
+    for (int c = 0; c < 4; ++c) out[c] = face[c] * cov + glow[c] * rest;
+}
+
+} // namespace MacLight
+```
+
+A Qt wrapper renders one light at the painter's device scale and draws it.
+It stays crisp under `setupMacButtonPainter`'s scaling of the 18-unit box,
+where the radius is 7:
+
+```cpp
+#pragma once
+#include "maclight.h"
+#include <QImage>
+#include <QPainter>
+#include <QtMath>
+
+// Paints one light centred at `center` (painter units), radius `radius`
+// (painter units: 7 in SBE's 18-unit button box). Renders at the painter's
+// device scale, so it stays crisp under setupMacButtonPainter's transform.
+inline void paintMacLight(QPainter *painter, const QPointF &center, qreal radius, MacLight::Kind kind, qreal light)
+{
+    const qreal scale = qMax<qreal>(1.0, painter->deviceTransform().m11());
+    const qreal reach = radius * (kind == MacLight::Kind::Disabled ? 1.0 : MacLight::Reach) + 1.0 / scale;
+    const int size = qCeil(2 * reach * scale);
+    QImage image(size, size, QImage::Format_RGBA8888_Premultiplied);
+    const QPointF origin = center - QPointF(reach, reach);
+    for (int y = 0; y < size; ++y) {
+        auto *row = image.scanLine(y);
+        for (int x = 0; x < size; ++x) {
+            float o[4];
+            MacLight::macLightPixel(kind, float((x + 0.5) / scale - reach), float((y + 0.5) / scale - reach),
+                                    float(radius), float(scale), float(light), o);
+            for (int c = 0; c < 4; ++c)
+                row[x * 4 + c] = uchar(qBound(0.0f, o[c], 1.0f) * 255.0f + 0.5f);
+        }
+    }
+    image.setDevicePixelRatio(scale);
+    painter->drawImage(origin, image);
+}
+```
+
+The header and the wrapper were checked by painting all four lights
+through a `QPainter` scaled 2x onto a white `QImage`, with Qt 6. The
+result matched the screenshots exactly as well as the Rust code does
+(the rms values above).
+
+Notes for SBE:
+
+- **Which title bars.** In `Button::paint()`, take this path for a light
+  title bar (`qGray(titleBarColor.rgb()) > 128`) in the macSierra style
+  with glass highlights on. Call `paintMacLight` in place of
+  `drawMacSierraButtonFace`.
+- **Disabled lights.** For a muted button (inactive window or disabled),
+  pass `Kind::Disabled` and skip `whiteTint()`. The light is already the
+  translucent grey, and `whiteTint()`'s white glass is the dark title
+  bar's look.
+- **`light`.** Pass `glassLight()`: 1 hovered, -1 pressed, animated in
+  between.
+- **Glow clipping.** The glow reaches 1.5 r (10.5 units) below the
+  centre, but the button box ends at 9 units. Below 9 units the glow's
+  alpha is under 2.5%, so clipping it at the box edge is barely visible.
+  Turn off clipping for the face if the decoration's paint rect allows.
+- **Glyphs.** They stay as they are: black at 0.5 on live lights.
+  `whiteTint`'s highlighted glyph (white at 0.6) suits the dark title bar
+  only. On light glass, draw a muted light's hover glyph white at 0.7
+  over the translucent grey, as About This PC does.

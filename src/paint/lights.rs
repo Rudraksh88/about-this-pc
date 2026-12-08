@@ -9,6 +9,9 @@
 //! the crisp rims along the top and bottom (plus). A disabled button, or
 //! every button of an inactive window, is the muted glass `whiteTint()`
 //! makes of it: translucent white fading downwards under white rims.
+//!
+//! On light glass the lights are macOS 27's light-appearance ones instead,
+//! fitted to its screenshots (`face_on_light`).
 
 use super::Frame;
 
@@ -68,9 +71,9 @@ pub struct Light {
     pub glyph_opacity: f32,
     /// Flat discs instead of glass.
     pub flat: bool,
-    /// Over light glass: a muted light is a grey disc with a darker ring,
-    /// as macOS draws disabled buttons in its light appearance (the white
-    /// muted glass is for dark title bars and vanishes here).
+    /// Over light glass: macOS 27's light-appearance lights
+    /// (`face_on_light`), with a translucent grey disc for a muted one (the
+    /// white muted glass is for dark title bars and vanishes here).
     pub on_light: bool,
 }
 
@@ -118,69 +121,154 @@ fn edge_alpha(e: EdgeLight, r: f32, scale: f32, mirrored: bool, x: f32, y: f32) 
     a0 + (a1 - a0) * f
 }
 
-/// The ring macOS draws round its lights in the light appearance: a dark
-/// band about a device pixel and a half wide just inside the edge, whose
-/// strength runs from full at the sides to a floor by 65 degrees up or
-/// down, a little more below than above (measured off macOS 27: 0.7 at 20
-/// degrees, 0.5 at 40, 0.2 at 60; 0.1 at the top, 0.2 at the bottom).
-fn light_ring(r: f32, scale: f32, x: f32, y: f32) -> f32 {
-    let e = r * scale - (x * x + y * y).sqrt() * scale; // device px inside the edge
-    let band = (1.0 - (e - 0.7).abs() / 0.85).clamp(0.0, 1.0);
-    if band <= 0.0 {
-        return 0.0;
-    }
-    let angle = y.abs().atan2(x.abs()).to_degrees();
-    let floor = if y > 0.0 { 0.22 } else { 0.1 };
-    band * (floor + (1.0 - floor) * (1.0 - angle / 65.0).clamp(0.0, 1.0))
+/// A light in macOS 27's light appearance, fitted per pixel to its 2x
+/// screenshots over white (TextEdit; iPhone Mirroring Settings for the
+/// disabled grey): a vertical gradient, a dark ring just inside the edge
+/// that is strongest at the sides, and a soft glow of the light's own
+/// colour spilling out below it. Colours are sRGB over white.
+struct OnLight {
+    /// The gradient at `ON_LIGHT_STOPS` down the disc (0 top, 1 bottom).
+    stops: [[u8; 3]; 7],
+    ring: [u8; 3],
+    /// None for the disabled grey, which is translucent.
+    glow: Option<[u8; 3]>,
+    ring_geometry: Ring,
 }
 
-/// A light on light glass, as macOS 27 draws them: a soft coral red (or a
-/// pale grey disc when muted) under the dark side-weighted ring.
-fn face_on_light(l: &Light, r: f32, scale: f32, x: f32, y: f32) -> [f32; 4] {
-    let t = ((y + r) / (2.0 * r)).clamp(0.0, 1.0);
-    let ring = if l.flat { 0.0 } else { light_ring(r, scale, x, y) };
+/// The ring's strength: full to `full` of the radius in from the edge,
+/// none by `none`; times the angle weight, 1 at the sides falling to
+/// `floor_top` / `floor_bottom` by `fade_deg` up or down.
+struct Ring {
+    full: f32,
+    none: f32,
+    fade_deg: f32,
+    floor_top: f32,
+    floor_bottom: f32,
+}
+
+const ON_LIGHT_STOPS: [f32; 7] = [0.08, 0.2, 0.35, 0.5, 0.65, 0.8, 0.92];
+const HUE_RING: Ring = Ring { full: 0.063, none: 0.1266, fade_deg: 51.2, floor_top: 0.085, floor_bottom: 0.157 };
+const ON_LIGHT_RED: OnLight = OnLight {
+    stops: [[254, 111, 101], [253, 111, 101], [251, 113, 104], [250, 125, 116], [248, 135, 128], [247, 142, 135], [247, 140, 132]],
+    ring: [188, 0, 0],
+    glow: Some([249, 119, 111]),
+    ring_geometry: HUE_RING,
+};
+const ON_LIGHT_YELLOW: OnLight = OnLight {
+    stops: [[252, 186, 42], [252, 188, 42], [253, 192, 42], [254, 200, 52], [254, 207, 63], [255, 212, 68], [255, 211, 66]],
+    ring: [146, 34, 0],
+    glow: Some([247, 182, 104]),
+    ring_geometry: HUE_RING,
+};
+const ON_LIGHT_GREEN: OnLight = OnLight {
+    stops: [[96, 207, 41], [102, 208, 51], [112, 210, 66], [129, 214, 89], [146, 219, 111], [156, 222, 124], [154, 221, 121]],
+    ring: [1, 78, 0],
+    glow: Some([133, 197, 106]),
+    ring_geometry: HUE_RING,
+};
+const ON_LIGHT_MUTED: OnLight = OnLight {
+    stops: [[245, 246, 248], [242, 242, 246], [239, 240, 241], [241, 242, 245], [244, 245, 247], [245, 246, 248], [244, 245, 247]],
+    ring: [165, 165, 170],
+    glow: None,
+    ring_geometry: Ring { full: 0.0651, none: 0.1303, fade_deg: 63.4, floor_top: 0.151, floor_bottom: 0.225 },
+};
+
+/// The glow under a light on light glass: the disc, `GLOW_RADIUS` radii
+/// wide and `GLOW_OFFSET` radii lower, blurred by `GLOW_SIGMA` radii, at
+/// `GLOW_ALPHA`.
+const GLOW_ALPHA: f32 = 0.196;
+const GLOW_OFFSET: f32 = 0.0949;
+const GLOW_SIGMA: f32 = 0.1054;
+const GLOW_RADIUS: f32 = 1.0653;
+/// How far a light's paint reaches, in radii (the glow fades out by here).
+pub const REACH: f32 = 1.5;
+
+fn on_light(l: &Light) -> &'static OnLight {
     if l.muted {
-        let gain = if l.light >= 0.0 { 1.0 + MUTED_HOVER_LIGHT * l.light } else { 1.0 + MUTED_PRESS_SHADE * l.light };
-        // Black with a breath of blue, 0.075 at the top to 0.05 below.
-        let a = 0.088 * gain * (0.85 + (0.45 - 0.85) * t);
-        let mut c = [0.0, 0.0, 0.1 * a, a];
-        let k = 0.27 * ring;
-        for ch in 0..4 {
-            c[ch] = [0.0, 0.0, 0.0, 1.0][ch] * k + c[ch] * (1.0 - k);
-        }
-        return c;
+        return &ON_LIGHT_MUTED;
     }
-    // Coral, lighter towards the bottom (top, middle, bottom).
-    let (top, mid, bottom) = (rgb(235, 116, 104), rgb(233, 126, 115), rgb(232, 158, 149));
-    let mut c = if t < 0.5 {
-        let u = t / 0.5;
-        [top[0] + (mid[0] - top[0]) * u, top[1] + (mid[1] - top[1]) * u, top[2] + (mid[2] - top[2]) * u]
-    } else {
-        let u = (t - 0.5) / 0.5;
-        [mid[0] + (bottom[0] - mid[0]) * u, mid[1] + (bottom[1] - mid[1]) * u, mid[2] + (bottom[2] - mid[2]) * u]
+    match l.hue {
+        Hue::Red => &ON_LIGHT_RED,
+        Hue::Yellow => &ON_LIGHT_YELLOW,
+        Hue::Green => &ON_LIGHT_GREEN,
+    }
+}
+
+/// erfc, Abramowitz and Stegun 7.1.26 (error under 1.5e-7).
+fn erfc(x: f32) -> f32 {
+    let z = x.abs();
+    let t = 1.0 / (1.0 + 0.327_591_1 * z);
+    let poly = t * (0.254_829_6 + t * (-0.284_496_74 + t * (1.421_413_7 + t * (-1.453_152_1 + t * 1.061_405_4))));
+    let r = poly * (-z * z).exp();
+    if x >= 0.0 { r } else { 2.0 - r }
+}
+
+/// A light on light glass, as macOS 27 draws them.
+fn face_on_light(l: &Light, r: f32, x: f32, y: f32) -> [f32; 4] {
+    let spec = on_light(l);
+    let t = ((y + r) / (2.0 * r)).clamp(0.0, 1.0);
+    let i = ON_LIGHT_STOPS.iter().position(|&s| s >= t).unwrap_or(ON_LIGHT_STOPS.len());
+    let (a, b, u) = match i {
+        0 => (0, 0, 0.0),
+        n if n == ON_LIGHT_STOPS.len() => (n - 1, n - 1, 0.0),
+        n => (n - 1, n, (t - ON_LIGHT_STOPS[n - 1]) / (ON_LIGHT_STOPS[n] - ON_LIGHT_STOPS[n - 1])),
     };
-    if l.light < 0.0 {
-        for ch in c.iter_mut() {
-            *ch *= 1.0 + PRESS_SHADE * l.light;
-        }
-    } else if l.light > 0.0 {
-        for ch in c.iter_mut() {
-            *ch = (*ch + HOVER_LIGHT * 0.6 * l.light).min(1.0);
+    let mut c = [0.0f32; 3];
+    for ch in 0..3 {
+        let (p, q) = (spec.stops[a][ch] as f32, spec.stops[b][ch] as f32);
+        c[ch] = (p + (q - p) * u) / 255.0;
+    }
+    if !l.muted {
+        if l.light < 0.0 {
+            for ch in c.iter_mut() {
+                *ch *= 1.0 + PRESS_SHADE * l.light;
+            }
+        } else if l.light > 0.0 {
+            for ch in c.iter_mut() {
+                *ch = (*ch + HOVER_LIGHT * 0.6 * l.light).min(1.0);
+            }
         }
     }
-    // The ring: a deep red over the coral at up to 0.62.
-    let k = 0.8 * ring;
-    let deep = rgb(165, 5, 5);
-    for ch in 0..3 {
-        c[ch] = deep[ch] * k + c[ch] * (1.0 - k);
+    if !l.flat {
+        let g = &spec.ring_geometry;
+        let e = 1.0 - (x * x + y * y).sqrt() / r; // share of the radius in from the edge
+        let band = (1.0 - (e - g.full) / (g.none - g.full)).clamp(0.0, 1.0);
+        let angle = y.abs().atan2(x.abs()).to_degrees();
+        let floor = if y < 0.0 { g.floor_top } else { g.floor_bottom };
+        let k = band * (floor + (1.0 - floor) * (1.0 - angle / g.fade_deg).clamp(0.0, 1.0));
+        for ch in 0..3 {
+            c[ch] += (spec.ring[ch] as f32 / 255.0 - c[ch]) * k;
+        }
+    }
+    if l.muted {
+        // A grey over white made translucent: black (with the blue it
+        // leans to) at the alpha that darkens white to it, so the glass
+        // shows through. Hover and press scale it.
+        let gain = if l.light >= 0.0 { 1.0 + MUTED_HOVER_LIGHT * l.light } else { 1.0 + MUTED_PRESS_SHADE * l.light };
+        let a = ((1.0 - c[0]) * gain).min(1.0);
+        let s = a / (1.0 - c[0]).max(1e-4);
+        return [0.0, (c[1] - c[0]).max(0.0) * s, (c[2] - c[0]).max(0.0) * s, a];
     }
     [c[0], c[1], c[2], 1.0]
 }
 
+/// The premultiplied glow under a light on light glass, at a point
+/// relative to the light's centre (logical px).
+fn glow_on_light(l: &Light, r: f32, x: f32, y: f32) -> [f32; 4] {
+    let Some(col) = on_light(l).glow else { return [0.0; 4] };
+    if l.flat {
+        return [0.0; 4];
+    }
+    let dy = y - GLOW_OFFSET * r;
+    let d = (x * x + dy * dy).sqrt();
+    let a = GLOW_ALPHA * 0.5 * erfc((d - GLOW_RADIUS * r) / (GLOW_SIGMA * r * std::f32::consts::SQRT_2));
+    [col[0] as f32 / 255.0 * a, col[1] as f32 / 255.0 * a, col[2] as f32 / 255.0 * a, a]
+}
+
 /// The face's premultiplied colour at a point inside the circle.
 fn face(l: &Light, r: f32, scale: f32, x: f32, y: f32) -> [f32; 4] {
-    if l.on_light && (l.muted || l.hue == Hue::Red) {
-        return face_on_light(l, r, scale, x, y);
+    if l.on_light {
+        return face_on_light(l, r, x, y);
     }
     let t = ((y + r) / (2.0 * r)).clamp(0.0, 1.0);
     let muted_gain = if l.light >= 0.0 { 1.0 + MUTED_HOVER_LIGHT * l.light } else { 1.0 + MUTED_PRESS_SHADE * l.light };
@@ -289,20 +377,26 @@ fn glyph(g: Glyph, r: f32, scale: f32, x: f32, y: f32) -> f32 {
 /// Paints a light centred at device (`cx`, `cy`), radius `r` logical px.
 pub fn paint(frame: &mut Frame, cx: f32, cy: f32, r: f32, scale: f32, l: &Light) {
     let rd = r * scale;
-    let x0 = (cx - rd - 1.0).floor() as i32;
-    let x1 = (cx + rd + 1.0).ceil() as i32;
-    let y0 = (cy - rd - 1.0).floor() as i32;
-    let y1 = (cy + rd + 1.0).ceil() as i32;
+    let glows = l.on_light && !l.muted && !l.flat;
+    let reach = if glows { rd * REACH } else { rd } + 1.0;
+    let x0 = (cx - reach).floor() as i32;
+    let x1 = (cx + reach).ceil() as i32;
+    let y0 = (cy - reach).floor() as i32;
+    let y1 = (cy + reach).ceil() as i32;
     for py in y0..y1 {
         for px in x0..x1 {
             let dxd = px as f32 + 0.5 - cx;
             let dyd = py as f32 + 0.5 - cy;
             let dist = (dxd * dxd + dyd * dyd).sqrt();
             let cov = (rd - dist + 0.5).clamp(0.0, 1.0);
+            let (x, y) = (dxd / scale, dyd / scale);
+            let glow = if glows { glow_on_light(l, r, x, y) } else { [0.0; 4] };
             if cov <= 0.0 {
+                if glow[3] > 0.0 {
+                    frame.over(px, py, glow);
+                }
                 continue;
             }
-            let (x, y) = (dxd / scale, dyd / scale);
             let mut c = face(l, r, scale, x, y);
             let g = if l.glyph_opacity > 0.0 { glyph(l.glyph, r, scale, x, y) } else { 0.0 };
             if g > 0.0 && l.muted {
@@ -317,7 +411,9 @@ pub fn paint(frame: &mut Frame, cx: f32, cy: f32, r: f32, scale: f32, l: &Light)
                 }
                 c[3] = a + c[3] * (1.0 - a);
             }
-            frame.over(px, py, [c[0] * cov, c[1] * cov, c[2] * cov, c[3] * cov]);
+            // The disc over its glow, then over the frame.
+            let k = 1.0 - c[3] * cov;
+            frame.over(px, py, [c[0] * cov + glow[0] * k, c[1] * cov + glow[1] * k, c[2] * cov + glow[2] * k, c[3] * cov + glow[3] * k]);
         }
     }
 }

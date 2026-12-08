@@ -526,7 +526,8 @@ impl Scene {
             ]
         };
         let t = &self.cfg.traffic_lights;
-        let r = t.diameter / 2.0 * self.zoom + 1.0;
+        // The lights' glow on light glass reaches past the disc.
+        let r = t.diameter / 2.0 * self.zoom * lights::REACH + 1.0;
         let (x0, y0) = self.light_center(0);
         v.push((Hit::Close, dev(x0 - r, y0 - r, x0 + 2.0 * t.pitch * self.zoom + r, y0 + r)));
         if let Some((_, rect)) = &self.button {
