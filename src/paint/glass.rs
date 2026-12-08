@@ -141,6 +141,29 @@ pub struct Edge {
     /// rim has faded out (0.5: by mid-height).
     pub side_rim: f32,
     pub side_fade: f32,
+    /// Plus-darker instead of plus-lighter, for the sharp rim and for the
+    /// soft glow (and any whole-fill lift): black at their strength over
+    /// what is beneath, so the glass and its backdrop still show through,
+    /// darkened. macOS's light glass darkens its rim and lights its glow.
+    pub rim_darken: bool,
+    pub glow_darken: bool,
+}
+
+/// Lays `light` over a premultiplied pixel: added (plus-lighter), or as
+/// black at that alpha (plus-darker), which scales everything beneath,
+/// backdrop included, by 1 - light.
+fn apply_light(c: &mut [f32; 4], light: f32, darken: bool) {
+    if darken {
+        let k = 1.0 - light;
+        c[0] *= k;
+        c[1] *= k;
+        c[2] *= k;
+        c[3] = light + c[3] * k;
+    } else {
+        c[0] += light;
+        c[1] += light;
+        c[2] += light;
+    }
 }
 
 struct Lit<'a> {
@@ -262,6 +285,8 @@ fn bands_added(e: &Edge, lo: f32, hi: f32, depth: f32, exponential: bool) -> f32
 /// the whole fill, for hover and press). Returns nothing; writes `frame`.
 pub fn paint(frame: &mut Frame, ox: f32, oy: f32, s: Squircle, scale: f32, fill: [f32; 4], e: Option<&Edge>, extra_light: f32) {
     let unit = 1.0 / scale;
+    let rim_darken = e.is_some_and(|e| e.rim_darken);
+    let glow_darken = e.is_some_and(|e| e.glow_darken);
     let lit = e.map(|e| Lit::new(e, s));
     let band_limit = e.map_or(0.0, |e| e.inner_edge + e.rim_depth.max(e.glow_depth) + 2.0).max(2.0);
     let x0 = ox.floor() as i32;
@@ -282,9 +307,7 @@ pub fn paint(frame: &mut Frame, ox: f32, oy: f32, s: Squircle, scale: f32, fill:
             if d > band_limit + 2.0 * unit {
                 // Interior: flat fill, nothing else.
                 c = fill;
-                c[0] += extra_light;
-                c[1] += extra_light;
-                c[2] += extra_light;
+                apply_light(&mut c, extra_light, glow_darken);
                 frame.over(px, py, c);
                 continue;
             }
@@ -302,6 +325,7 @@ pub fn paint(frame: &mut Frame, ox: f32, oy: f32, s: Squircle, scale: f32, fill:
             let inside_fill = cov(-dist);
             c = [fill[0] * inside_fill, fill[1] * inside_fill, fill[2] * inside_fill, fill[3] * inside_fill];
             let mut light = extra_light * inside_fill;
+            let mut rim_light = 0.0;
             if let (Some(e), Some(lit)) = (e, lit.as_ref()) {
                 // Outline band: covered between distance 0 and its width.
                 let band = (cov(dist - e.outline_width) - cov(dist)).clamp(0.0, 1.0);
@@ -318,17 +342,27 @@ pub fn paint(frame: &mut Frame, ox: f32, oy: f32, s: Squircle, scale: f32, fill:
                 let inside = cov(e.inner_edge - dist);
                 if inside > 0.0 && d < band_limit {
                     let across = lit.bell(x);
-                    let l = lit.glow(d) * lit.vertical_mask(y, e.glow_depth) * across * packing * inside
-                        + lit.rim(dist, unit, &cov) * lit.rim_level(x, y, dx, dy);
-                    if l > 0.0 {
-                        light += ((l * 255.0 + dither(px as f32 + 0.5, py as f32 + 0.5) + 0.5).floor().max(0.0)) / 255.0;
+                    let glow = lit.glow(d) * lit.vertical_mask(y, e.glow_depth) * across * packing * inside;
+                    let rim = lit.rim(dist, unit, &cov) * lit.rim_level(x, y, dx, dy);
+                    let quantise = |l: f32| ((l * 255.0 + dither(px as f32 + 0.5, py as f32 + 0.5) + 0.5).floor().max(0.0)) / 255.0;
+                    if rim_darken == glow_darken {
+                        if glow + rim > 0.0 {
+                            light += quantise(glow + rim);
+                        }
+                    } else {
+                        if glow > 0.0 {
+                            light += quantise(glow);
+                        }
+                        if rim > 0.0 {
+                            rim_light = quantise(rim);
+                        }
                     }
                 }
             }
-            c[0] += light;
-            c[1] += light;
-            c[2] += light;
-            if c[3] > 0.0 || light > 0.0 {
+            // The glow first, then the rim over it.
+            apply_light(&mut c, light, glow_darken);
+            apply_light(&mut c, rim_light, rim_darken);
+            if c[3] > 0.0 || light > 0.0 || rim_light > 0.0 {
                 frame.over(px, py, c);
             }
         }

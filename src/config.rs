@@ -351,6 +351,14 @@ pub struct Scheme {
     pub outline_center: f32,
     /// Strength of the edge light (rim and glow together).
     pub rim_intensity: f32,
+    /// How the edge light (the window's and the pill's) meets the glass,
+    /// for the sharp rim and the soft glow under it: "plus-lighter" adds
+    /// light, "plus-darker" darkens by the same strength (black at that
+    /// alpha, so the glass still shows through).
+    pub rim_blend: String,
+    pub glow_blend: String,
+    /// The window's sharp rim at this share of its strength.
+    pub rim_share: f32,
     pub title: Ink,
     pub subtitle: Ink,
     pub label: Ink,
@@ -379,6 +387,9 @@ impl Scheme {
             outline_opacity: 0.3,
             outline_center: 0.45,
             rim_intensity: 0.65,
+            rim_blend: "plus-lighter".into(),
+            glow_blend: "plus-lighter".into(),
+            rim_share: 1.0,
             title: Ink::light(0.8, 0.5),
             subtitle: Ink::light(0.40, 0.10),
             label: Ink::light(0.80, 0.42),
@@ -405,6 +416,9 @@ impl Scheme {
             outline_opacity: 0.20,
             outline_center: 0.9,
             rim_intensity: 0.5,
+            rim_blend: "plus-darker".into(),
+            glow_blend: "plus-lighter".into(),
+            rim_share: 0.9,
             title: Ink::dark(0.70),
             subtitle: Ink::dark(0.30),
             label: Ink::dark(0.70),

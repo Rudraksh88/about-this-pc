@@ -407,7 +407,7 @@ impl Scene {
         Edge {
             inner_edge: outline_width,
             rim_depth: line(g.rim_depth),
-            rim_light: g.rim_light * scheme.rim_intensity,
+            rim_light: g.rim_light * scheme.rim_intensity * scheme.rim_share,
             glow_depth: g.glow_depth * z,
             glow_light: g.glow_light * scheme.rim_intensity,
             glow_falloff: g.glow_falloff,
@@ -419,6 +419,8 @@ impl Scene {
             outline_corner_reach: g.outline_corner_reach,
             side_rim: g.side_rim,
             side_fade: g.side_fade,
+            rim_darken: scheme.rim_blend == "plus-darker",
+            glow_darken: scheme.glow_blend == "plus-darker",
         }
     }
 
@@ -622,6 +624,8 @@ impl Scene {
                 outline_corner_reach: g.outline_corner_reach,
                 side_rim: g.side_rim,
                 side_fade: g.side_fade,
+                rim_darken: scheme.rim_blend == "plus-darker",
+                glow_darken: scheme.glow_blend == "plus-darker",
             };
             glass::paint(frame, bx, by, sq, scale, fill, Some(&edge), lift);
             if let Some((_, r)) = &self.button_raster {

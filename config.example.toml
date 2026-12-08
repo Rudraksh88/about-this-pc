@@ -116,6 +116,9 @@
 # outline_opacity = 0.3
 # outline_center = 0.45   # outline across top/bottom as a share of the sides
 # rim_intensity = 0.65
+# rim_blend = "plus-lighter"   # the sharp rim (window and pill) adds light
+# glow_blend = "plus-lighter"  # and so does the soft glow under it
+# rim_share = 1.0              # the window's sharp rim at this share
 # title = { light = 0.8, veil = 0.5 }
 # subtitle = { light = 0.40, veil = 0.10 }
 # label = { light = 0.80, veil = 0.42 }
@@ -139,6 +142,9 @@
 # outline_opacity = 0.20
 # outline_center = 0.9
 # rim_intensity = 0.5
+# rim_blend = "plus-darker"    # or darkens by the same strength: a grey rim
+# glow_blend = "plus-lighter"  # over a lit glow
+# rim_share = 0.9
 # title = { dark = 0.70 }
 # subtitle = { dark = 0.30 }
 # label = { dark = 0.70 }
