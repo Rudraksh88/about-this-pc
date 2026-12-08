@@ -6,6 +6,20 @@ squircle of blurred glass with the device picture, its name, a spec table, a
 geometry (280 × 504 pt), drawn at `window.zoom` 1.155 so it is the
 324 × 580 px window of the reference screenshot.
 
+<p align="center">
+  <img src="docs/screenshots/dark.png" width="49%" alt="The window in dark glass over a purple light streak on black">
+  <img src="docs/screenshots/light.png" width="49%" alt="The window in light glass over a white glass-cube render">
+</p>
+
+| Idle | Hover | Inactive | Inactive, hover |
+| :-: | :-: | :-: | :-: |
+| <img src="docs/screenshots/lights-idle.png" width="140" alt="Traffic lights at rest"> | <img src="docs/screenshots/lights-hover.png" width="140" alt="Traffic lights hovered, showing their glyphs"> | <img src="docs/screenshots/lights-inactive.png" width="140" alt="Traffic lights of an inactive window, muted"> | <img src="docs/screenshots/lights-inactive-hover.png" width="140" alt="Muted traffic lights hovered, showing white glyphs"> |
+
+Taken in a nested KWin with Better Blur DX at 1.5×. With `appearance.mode =
+"auto"` the glass follows the backdrop; the device's screen shows the
+wallpaper. Photos from Unsplash: Marek Piwnicki (dark desktop), Veli
+Batuhan Aytac (dark device screen), Dima Solomin (light).
+
 It's one small Rust process with one thread. It draws on the CPU straight
 into its shared-memory buffer, with no GPU context, no toolkit and no async
 runtime. The release binary is 3 MB and links only libc. The first frame is
