@@ -78,12 +78,19 @@ logical unit.
    This puts the disc over its own glow; then draw `out` over the title
    bar.
 
-Glyphs are not part of the fit, because the screenshots show none. Both
-appearances use the SBE glyphs (`glyph()` in `src/paint/lights.rs`):
+8. **Glyph.** The screenshots show no glyphs, so their colour is chosen,
+   not fitted. The shapes are SBE's (`glyph()` in `src/paint/lights.rs`).
+   On light glass, a glyph is its light's ring colour made 5% darker
+   (`ring * 0.95`), so it keeps the ring's tint: deep red, brown, green,
+   or the disabled grey.
+   - `colour += (ring * 0.95 - colour) * glyph`, where `glyph` is the
+     glyph's coverage times its fade.
+   - This happens after step 4 and before step 6. So a disabled light's
+     glyph is the same see-through grey as its face, and it darkens with
+     the ring when that light is hovered.
 
-- **Live light:** black at 0.5, laid over the face.
-- **Muted light** (inactive window, hovered): white at 0.7, replacing the
-  face.
+   On a dark title bar the glyphs are SBE's: black at 0.5 on a live
+   light, and white at 0.7 on a muted one.
 
 ## Constants
 
@@ -100,6 +107,7 @@ Colours are sRGB 0-255, over white.
 | stop 0.92 | 247 140 132 | 255 211 66 | 154 221 121 | 244 245 247 |
 | ring | 188 0 0 | 146 34 0 | 1 78 0 | 165 165 170 |
 | glow | 249 119 111 | 247 182 104 | 133 197 106 | none |
+| glyph (ring x 0.95) | 179 0 0 | 139 32 0 | 1 74 0 | 157 157 162 |
 
 | Ring geometry | Hues | Disabled |
 |---|---|---|
@@ -135,8 +143,7 @@ outermost side pixel is `9e0a0a`) than a single blended colour can give.
 ## Implementations
 
 - **Rust:** `src/paint/lights.rs`. The pieces are `face_on_light` (steps
-  2-4 and 6), `glow_on_light` (step 5), `paint` (steps 1 and 7, plus the
-  glyph) and the `ON_LIGHT_*` constants. In `src/scene.rs`,
+  2-4, 6 and 8), `glow_on_light` (step 5), `paint` (steps 1 and 7) and the `ON_LIGHT_*` constants. In `src/scene.rs`,
   `widget_rects` widens the lights' repaint patch to `REACH` radii, so the
   base under the glow is restored before each hover frame.
 - **Refit:** `tools/fit-lights.py ACTIVE.png DISABLED.png`. It re-derives
@@ -186,6 +193,7 @@ constexpr float GlowAlpha = 0.196f, GlowOffset = 0.0949f, GlowSigma = 0.1054f, G
 constexpr float Reach = 1.5f;      // paint out to this many radii (the glow)
 constexpr float HoverLight = 0.16f * 0.6f, PressShade = 0.08f;
 constexpr float DisabledHoverGain = 0.47f, DisabledPressGain = 0.25f;
+constexpr float GlyphShade = 0.95f; // a glyph is its ring colour, 5% darker
 
 inline const Spec &spec(Kind k)
 {
@@ -201,7 +209,8 @@ inline const Spec &spec(Kind k)
 // x, y: from the light's centre, logical px (device px / dpr).
 // r: radius, logical px.  dpr: device pixels per logical px.
 // light: 0 at rest, 1 hovered, -1 pressed (animate between).
-inline void macLightPixel(Kind kind, float x, float y, float r, float dpr, float light, float out[4])
+// glyph: the glyph's coverage of this pixel times its fade, 0..1.
+inline void macLightPixel(Kind kind, float x, float y, float r, float dpr, float light, float glyph, float out[4])
 {
     const Spec &s = spec(kind);
     const bool disabled = kind == Kind::Disabled;
@@ -242,6 +251,9 @@ inline void macLightPixel(Kind kind, float x, float y, float r, float dpr, float
     const float floor = y < 0 ? g.floorTop : g.floorBottom;
     const float k = band * (floor + (1 - floor) * std::clamp(1.0f - angle / g.fadeDeg, 0.0f, 1.0f));
     for (int c = 0; c < 3; ++c) col[c] += (s.ring[c] / 255.0f - col[c]) * k;
+    // The glyph, in the ring's colour: before the disabled grey turns
+    // translucent, so the glyph is see-through grey too and darkens with it.
+    for (int c = 0; c < 3; ++c) col[c] += (s.ring[c] / 255.0f * GlyphShade - col[c]) * glyph;
 
     float face[4];
     if (disabled) {
@@ -267,7 +279,9 @@ inline void macLightPixel(Kind kind, float x, float y, float r, float dpr, float
 
 A Qt wrapper renders one light at the painter's device scale and draws it.
 It stays crisp under `setupMacButtonPainter`'s scaling of the 18-unit box,
-where the radius is 7:
+where the radius is 7. The glyph is stroked into an 8-bit mask in the
+painter's own coordinates, and the mask feeds `macLightPixel`. This keeps
+the disabled glyph translucent without any composition-mode tricks:
 
 ```cpp
 #pragma once
@@ -275,23 +289,44 @@ where the radius is 7:
 #include <QImage>
 #include <QPainter>
 #include <QtMath>
+#include <functional>
 
 // Paints one light centred at `center` (painter units), radius `radius`
 // (painter units: 7 in SBE's 18-unit button box). Renders at the painter's
 // device scale, so it stays crisp under setupMacButtonPainter's transform.
-inline void paintMacLight(QPainter *painter, const QPointF &center, qreal radius, MacLight::Kind kind, qreal light)
+// `drawGlyph`, if set, strokes the glyph in the painter's own coordinates
+// (pen colour and composition are set up for it; set only the width); its
+// coverage, times `glyphOpacity`, takes the ring's colour.
+inline void paintMacLight(QPainter *painter, const QPointF &center, qreal radius, MacLight::Kind kind, qreal light,
+                          const std::function<void(QPainter *)> &drawGlyph = {}, qreal glyphOpacity = 1.0)
 {
     const qreal scale = qMax<qreal>(1.0, painter->deviceTransform().m11());
     const qreal reach = radius * (kind == MacLight::Kind::Disabled ? 1.0 : MacLight::Reach) + 1.0 / scale;
     const int size = qCeil(2 * reach * scale);
-    QImage image(size, size, QImage::Format_RGBA8888_Premultiplied);
     const QPointF origin = center - QPointF(reach, reach);
+
+    QImage mask;
+    if (drawGlyph && glyphOpacity > 0) {
+        mask = QImage(size, size, QImage::Format_Alpha8);
+        mask.fill(0);
+        QPainter m(&mask);
+        m.setRenderHint(QPainter::Antialiasing);
+        m.scale(scale, scale);
+        m.translate(-origin);
+        m.setPen(QPen(Qt::white, 1.0, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+        m.setBrush(Qt::white);
+        drawGlyph(&m);
+    }
+
+    QImage image(size, size, QImage::Format_RGBA8888_Premultiplied);
     for (int y = 0; y < size; ++y) {
         auto *row = image.scanLine(y);
+        const uchar *glyphRow = mask.isNull() ? nullptr : mask.constScanLine(y);
         for (int x = 0; x < size; ++x) {
             float o[4];
+            const float glyph = glyphRow ? float(glyphRow[x] / 255.0 * glyphOpacity) : 0.0f;
             MacLight::macLightPixel(kind, float((x + 0.5) / scale - reach), float((y + 0.5) / scale - reach),
-                                    float(radius), float(scale), float(light), o);
+                                    float(radius), float(scale), float(light), glyph, o);
             for (int c = 0; c < 4; ++c)
                 row[x * 4 + c] = uchar(qBound(0.0f, o[c], 1.0f) * 255.0f + 0.5f);
         }
@@ -301,10 +336,27 @@ inline void paintMacLight(QPainter *painter, const QPointF &center, qreal radius
 }
 ```
 
-The header and the wrapper were checked by painting all four lights
-through a `QPainter` scaled 2x onto a white `QImage`, with Qt 6. The
-result matched the screenshots exactly as well as the Rust code does
-(the rms values above).
+The header and the wrapper were checked with Qt 6, by painting all four
+lights through a `QPainter` scaled 2x onto a white `QImage`:
+
+- **Faces:** they match the screenshots exactly as well as the Rust code
+  does (the rms values above).
+- **Glyphs:** with SBE's close cross drawn through `drawGlyph`, every
+  light is within 0.8/255 rms of the Rust renderer.
+
+Calling it with a glyph, in the button box's coordinates (unit
+`u = 7/9`):
+
+```cpp
+const qreal u = 7.0 / 9.0;
+paintMacLight(painter, c, 7, MacLight::Kind::Red, glassLight(), [c, u](QPainter *m) {
+    QPen pen = m->pen();
+    pen.setWidthF(9.0 / 7.0 * 1.7 * u);
+    m->setPen(pen);
+    m->drawLine(c + QPointF(-3, -3) * u, c + QPointF(3, 3) * u);
+    m->drawLine(c + QPointF(3, -3) * u, c + QPointF(-3, 3) * u);
+}, hoverProgress);
+```
 
 Notes for SBE:
 
@@ -322,7 +374,7 @@ Notes for SBE:
   centre, but the button box ends at 9 units. Below 9 units the glow's
   alpha is under 2.5%, so clipping it at the box edge is barely visible.
   Turn off clipping for the face if the decoration's paint rect allows.
-- **Glyphs.** They stay as they are: black at 0.5 on live lights.
-  `whiteTint`'s highlighted glyph (white at 0.6) suits the dark title bar
-  only. On light glass, draw a muted light's hover glyph white at 0.7
-  over the translucent grey, as About This PC does.
+- **Glyphs.** On light title bars, draw them through `drawGlyph`, not
+  with `trafficLightGlyphPen`. The pen's black at 0.5, and `whiteTint`'s
+  white glyph, are for dark title bars. On light glass, white is close to
+  illegible on the pale grey.

@@ -39,6 +39,10 @@ const MUTED_PRESS_SHADE: f32 = 0.25;
 /// A muted light's glyph: white at this alpha in place of the face, as
 /// SBE's whiteTint() lifts a hovered glyph of an inactive window to white.
 const MUTED_GLYPH_ALPHA: f32 = 0.7;
+/// On light glass a glyph is its light's ring colour, this much of it (5%
+/// darker), so it carries the ring's tint: deep red, brown, green, or the
+/// disabled grey.
+const GLYPH_ON_LIGHT: f32 = 0.95;
 const BLOOM_OFFSET: f32 = 0.692;
 const BLOOM_RADIUS: f32 = 0.771;
 const BLOOM_CORE: f32 = 0.452;
@@ -203,8 +207,9 @@ fn erfc(x: f32) -> f32 {
     if x >= 0.0 { r } else { 2.0 - r }
 }
 
-/// A light on light glass, as macOS 27 draws them.
-fn face_on_light(l: &Light, r: f32, x: f32, y: f32) -> [f32; 4] {
+/// A light on light glass, as macOS 27 draws them, with `glyph` (its
+/// coverage times its fade) in the ring's colour laid over it.
+fn face_on_light(l: &Light, r: f32, x: f32, y: f32, glyph: f32) -> [f32; 4] {
     let spec = on_light(l);
     let t = ((y + r) / (2.0 * r)).clamp(0.0, 1.0);
     let i = ON_LIGHT_STOPS.iter().position(|&s| s >= t).unwrap_or(ON_LIGHT_STOPS.len());
@@ -240,6 +245,13 @@ fn face_on_light(l: &Light, r: f32, x: f32, y: f32) -> [f32; 4] {
             c[ch] += (spec.ring[ch] as f32 / 255.0 - c[ch]) * k;
         }
     }
+    if glyph > 0.0 {
+        // Before the muted light turns translucent, so its glyph is the
+        // same see-through grey and lights up with it on hover.
+        for ch in 0..3 {
+            c[ch] += (spec.ring[ch] as f32 / 255.0 * GLYPH_ON_LIGHT - c[ch]) * glyph;
+        }
+    }
     if l.muted {
         // A grey over white made translucent: black (with the blue it
         // leans to) at the alpha that darkens white to it, so the glass
@@ -267,9 +279,6 @@ fn glow_on_light(l: &Light, r: f32, x: f32, y: f32) -> [f32; 4] {
 
 /// The face's premultiplied colour at a point inside the circle.
 fn face(l: &Light, r: f32, scale: f32, x: f32, y: f32) -> [f32; 4] {
-    if l.on_light {
-        return face_on_light(l, r, x, y);
-    }
     let t = ((y + r) / (2.0 * r)).clamp(0.0, 1.0);
     let muted_gain = if l.light >= 0.0 { 1.0 + MUTED_HOVER_LIGHT * l.light } else { 1.0 + MUTED_PRESS_SHADE * l.light };
     if l.muted {
@@ -337,8 +346,8 @@ fn sd_box(x: f32, y: f32, dir: (f32, f32), half_len: f32, half_w: f32) -> f32 {
 }
 
 /// The SBE glyphs in its 18-unit box, scaled 7/9 about the centre: black
-/// at 0.5 (white on a muted light), a 1.7-unit pen with square caps.
-/// Returns coverage.
+/// at 0.5 (white on a muted light; the ring's colour on light glass), a
+/// 1.7-unit pen with square caps. Returns coverage.
 fn glyph(g: Glyph, r: f32, scale: f32, x: f32, y: f32) -> f32 {
     let u = r / 7.0 * 7.0 / 9.0; // logical px per glyph unit
     let pen = 9.0 / 7.0 * 1.7 * u;
@@ -397,9 +406,11 @@ pub fn paint(frame: &mut Frame, cx: f32, cy: f32, r: f32, scale: f32, l: &Light)
                 }
                 continue;
             }
-            let mut c = face(l, r, scale, x, y);
             let g = if l.glyph_opacity > 0.0 { glyph(l.glyph, r, scale, x, y) } else { 0.0 };
-            if g > 0.0 && l.muted {
+            let mut c = if l.on_light { face_on_light(l, r, x, y, g * l.glyph_opacity) } else { face(l, r, scale, x, y) };
+            if l.on_light {
+                // The glyph is in the face already.
+            } else if g > 0.0 && l.muted {
                 let k = g * l.glyph_opacity;
                 for ch in c.iter_mut() {
                     *ch = MUTED_GLYPH_ALPHA * k + *ch * (1.0 - k);
