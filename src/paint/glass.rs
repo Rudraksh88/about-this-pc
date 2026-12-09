@@ -141,28 +141,53 @@ pub struct Edge {
     /// rim has faded out (0.5: by mid-height).
     pub side_rim: f32,
     pub side_fade: f32,
-    /// Plus-darker instead of plus-lighter, for the sharp rim and for the
-    /// soft glow (and any whole-fill lift): black at their strength over
-    /// what is beneath, so the glass and its backdrop still show through,
-    /// darkened. macOS's light glass darkens its rim and lights its glow.
-    pub rim_darken: bool,
-    pub glow_darken: bool,
+    /// How the sharp rim and the soft glow (with any whole-fill lift) meet
+    /// what is beneath them.
+    pub rim_blend: Blend,
+    pub glow_blend: Blend,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Blend {
+    /// Light added: brightens whatever is beneath.
+    PlusLighter,
+    /// Black at the light's strength: darkens what is beneath, which still
+    /// shows through.
+    PlusDarker,
+    /// White at the light's strength: a light line whatever is beneath,
+    /// even over a darkened glow.
+    White,
+}
+
+impl Blend {
+    /// "plus-lighter", "plus-darker" or "white"; anything else adds light.
+    pub fn parse(s: &str) -> Blend {
+        match s {
+            "plus-darker" => Blend::PlusDarker,
+            "white" => Blend::White,
+            _ => Blend::PlusLighter,
+        }
+    }
 }
 
 /// Lays `light` over a premultiplied pixel: added (plus-lighter), or as
-/// black at that alpha (plus-darker), which scales everything beneath,
-/// backdrop included, by 1 - light.
-fn apply_light(c: &mut [f32; 4], light: f32, darken: bool) {
-    if darken {
-        let k = 1.0 - light;
-        c[0] *= k;
-        c[1] *= k;
-        c[2] *= k;
-        c[3] = light + c[3] * k;
-    } else {
-        c[0] += light;
-        c[1] += light;
-        c[2] += light;
+/// black or white at that alpha, which scales everything beneath, backdrop
+/// included, by 1 - light.
+fn apply_light(c: &mut [f32; 4], light: f32, blend: Blend) {
+    match blend {
+        Blend::PlusLighter => {
+            c[0] += light;
+            c[1] += light;
+            c[2] += light;
+        }
+        Blend::PlusDarker | Blend::White => {
+            let k = 1.0 - light;
+            let w = if blend == Blend::White { light } else { 0.0 };
+            c[0] = w + c[0] * k;
+            c[1] = w + c[1] * k;
+            c[2] = w + c[2] * k;
+            c[3] = light + c[3] * k;
+        }
     }
 }
 
@@ -285,8 +310,8 @@ fn bands_added(e: &Edge, lo: f32, hi: f32, depth: f32, exponential: bool) -> f32
 /// the whole fill, for hover and press). Returns nothing; writes `frame`.
 pub fn paint(frame: &mut Frame, ox: f32, oy: f32, s: Squircle, scale: f32, fill: [f32; 4], e: Option<&Edge>, extra_light: f32) {
     let unit = 1.0 / scale;
-    let rim_darken = e.is_some_and(|e| e.rim_darken);
-    let glow_darken = e.is_some_and(|e| e.glow_darken);
+    let rim_blend = e.map_or(Blend::PlusLighter, |e| e.rim_blend);
+    let glow_blend = e.map_or(Blend::PlusLighter, |e| e.glow_blend);
     let lit = e.map(|e| Lit::new(e, s));
     let band_limit = e.map_or(0.0, |e| e.inner_edge + e.rim_depth.max(e.glow_depth) + 2.0).max(2.0);
     let x0 = ox.floor() as i32;
@@ -307,7 +332,7 @@ pub fn paint(frame: &mut Frame, ox: f32, oy: f32, s: Squircle, scale: f32, fill:
             if d > band_limit + 2.0 * unit {
                 // Interior: flat fill, nothing else.
                 c = fill;
-                apply_light(&mut c, extra_light, glow_darken);
+                apply_light(&mut c, extra_light, glow_blend);
                 frame.over(px, py, c);
                 continue;
             }
@@ -345,7 +370,7 @@ pub fn paint(frame: &mut Frame, ox: f32, oy: f32, s: Squircle, scale: f32, fill:
                     let glow = lit.glow(d) * lit.vertical_mask(y, e.glow_depth) * across * packing * inside;
                     let rim = lit.rim(dist, unit, &cov) * lit.rim_level(x, y, dx, dy);
                     let quantise = |l: f32| ((l * 255.0 + dither(px as f32 + 0.5, py as f32 + 0.5) + 0.5).floor().max(0.0)) / 255.0;
-                    if rim_darken == glow_darken {
+                    if rim_blend == glow_blend && rim_blend == Blend::PlusLighter {
                         if glow + rim > 0.0 {
                             light += quantise(glow + rim);
                         }
@@ -360,8 +385,8 @@ pub fn paint(frame: &mut Frame, ox: f32, oy: f32, s: Squircle, scale: f32, fill:
                 }
             }
             // The glow first, then the rim over it.
-            apply_light(&mut c, light, glow_darken);
-            apply_light(&mut c, rim_light, rim_darken);
+            apply_light(&mut c, light, glow_blend);
+            apply_light(&mut c, rim_light, rim_blend);
             if c[3] > 0.0 || light > 0.0 || rim_light > 0.0 {
                 frame.over(px, py, c);
             }

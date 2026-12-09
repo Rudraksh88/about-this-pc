@@ -354,10 +354,13 @@ pub struct Scheme {
     /// How the edge light (the window's and the pill's) meets the glass,
     /// for the sharp rim and the soft glow under it: "plus-lighter" adds
     /// light, "plus-darker" darkens by the same strength (black at that
-    /// alpha, so the glass still shows through).
+    /// alpha, so the glass still shows through), "white" lays white at
+    /// that alpha (a light line even over a darkened glow).
     pub rim_blend: String,
     pub glow_blend: String,
-    /// The window's sharp rim at this share of its strength.
+    /// The window's sharp rim at this share of its strength. White over
+    /// light glass brightens it only by alpha x (1 - what is beneath), so
+    /// a white rim wants a few times the plus-lighter strength.
     pub rim_share: f32,
     pub title: Ink,
     pub subtitle: Ink,
@@ -416,9 +419,9 @@ impl Scheme {
             outline_opacity: 0.20,
             outline_center: 0.9,
             rim_intensity: 0.5,
-            rim_blend: "plus-darker".into(),
-            glow_blend: "plus-lighter".into(),
-            rim_share: 0.9,
+            rim_blend: "white".into(),
+            glow_blend: "plus-darker".into(),
+            rim_share: 3.0,
             title: Ink::dark(0.70),
             subtitle: Ink::dark(0.30),
             label: Ink::dark(0.70),

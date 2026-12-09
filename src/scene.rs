@@ -419,8 +419,8 @@ impl Scene {
             outline_corner_reach: g.outline_corner_reach,
             side_rim: g.side_rim,
             side_fade: g.side_fade,
-            rim_darken: scheme.rim_blend == "plus-darker",
-            glow_darken: scheme.glow_blend == "plus-darker",
+            rim_blend: glass::Blend::parse(&scheme.rim_blend),
+            glow_blend: glass::Blend::parse(&scheme.glow_blend),
         }
     }
 
@@ -624,8 +624,8 @@ impl Scene {
                 outline_corner_reach: g.outline_corner_reach,
                 side_rim: g.side_rim,
                 side_fade: g.side_fade,
-                rim_darken: scheme.rim_blend == "plus-darker",
-                glow_darken: scheme.glow_blend == "plus-darker",
+                rim_blend: glass::Blend::parse(&scheme.rim_blend),
+                glow_blend: glass::Blend::parse(&scheme.glow_blend),
             };
             glass::paint(frame, bx, by, sq, scale, fill, Some(&edge), lift);
             if let Some((_, r)) = &self.button_raster {
