@@ -79,7 +79,8 @@ logical unit.
    bar.
 
 8. **Glyph.** The screenshots show no glyphs, so their colour is chosen,
-   not fitted. The shapes are SBE's (`glyph()` in `src/paint/lights.rs`).
+   not fitted. The shapes are SBE's (`glyph()` in `src/paint/lights.rs`),
+   stroked with round caps.
    On light glass, a glyph is its light's ring colour made 5% darker
    (`ring * 0.95`), so it keeps the ring's tint: deep red, brown, green,
    or the disabled grey.
@@ -95,6 +96,34 @@ logical unit.
    group is hovered, rising to x 0.95 as its own light lights up on
    hover. A muted light's glyph there stays white at 0.7, in keeping with
    its white glass.
+
+## Glyph geometry
+
+The glyphs share SBE's 18-unit button box, scaled by 7/9 about its
+centre (9, 9). With the light's radius `r`, one unit is
+`r / 7 * 7 / 9` logical px. The pen is `9 / 7 * 1.7` units wide, and
+every stroke has round caps.
+
+- **Close:** two strokes, (6, 6) to (12, 12) and (12, 6) to (6, 12). With
+  the caps, they reach `3 sqrt 2 + pen / 2` units from the centre along
+  each diagonal.
+- **Minimise:** one horizontal stroke through the centre, 8.82 units end
+  to end with the caps included. That is 10% wider than SBE's 8, because
+  the round caps make it read shorter.
+- **Zoom:** two filled right triangles pointing apart: (5, 13), (11, 13),
+  (5, 7) and (13, 5), (7, 5), (13, 11). Their corners are rounded by 0.6
+  units, with the edges left where they were (`sd_rounded_triangle`).
+  About This PC never shows this glyph, because zoom is disabled.
+
+`about-this-pc --render-lights OUT.png [--scale S]` draws every light in
+every state:
+
+- **Columns:** dark glass on the left, light glass on the right, each with
+  close, minimise and zoom.
+- **Rows, top to bottom:** at rest, group hovered (glyphs shown), hovered,
+  pressed, inactive, inactive and hovered.
+
+![Every light in every state](traffic-lights.png)
 
 ## Constants
 
@@ -317,7 +346,7 @@ inline void paintMacLight(QPainter *painter, const QPointF &center, qreal radius
         m.setRenderHint(QPainter::Antialiasing);
         m.scale(scale, scale);
         m.translate(-origin);
-        m.setPen(QPen(Qt::white, 1.0, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+        m.setPen(QPen(Qt::white, 1.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         m.setBrush(Qt::white);
         drawGlyph(&m);
     }

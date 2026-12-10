@@ -22,7 +22,8 @@ use scene::{Anims, Scene};
 const USAGE: &str = "usage: about-this-pc [--config FILE] [--info] [--no-single]
        about-this-pc --render OUT.png [--scale S] [--appearance dark|light]
                      [--backdrop IMAGE|#rrggbb] [--hover close|minimize|lights|button|link]
-                     [--press close|minimize|button|link] [--inactive]";
+                     [--press close|minimize|button|link] [--inactive]
+       about-this-pc --render-lights OUT.png [--scale S]   every light in every state";
 
 pub static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
 
@@ -41,12 +42,14 @@ fn main() {
     let mut hover = String::new();
     let mut press = String::new();
     let mut inactive = false;
+    let mut render_lights: Option<String> = None;
     let mut show_info = false;
     let mut single = true;
     while let Some(a) = args.next() {
         match a.as_str() {
             "--config" => config_path = args.next().map(Into::into).unwrap_or(config_path),
             "--render" => render = args.next(),
+            "--render-lights" => render_lights = args.next(),
             "--scale" => scale = args.next().and_then(|s| s.parse().ok()).unwrap_or(scale),
             "--appearance" => appearance = args.next().unwrap_or_default(),
             "--backdrop" => backdrop = args.next().unwrap_or_default(),
@@ -68,6 +71,15 @@ fn main() {
                 std::process::exit(2);
             }
         }
+    }
+
+    if let Some(out) = render_lights {
+        let (px, w, h) = paint::lights::sheet(scale);
+        if let Err(e) = paint::art::write_png(std::path::Path::new(&out), &px, w, h) {
+            eprintln!("about-this-pc: {out}: {e}");
+            std::process::exit(1);
+        }
+        return;
     }
 
     // A second launch hands its activation token to the first and leaves.

@@ -340,18 +340,53 @@ fn face(l: &Light, r: f32, scale: f32, x: f32, y: f32) -> [f32; 4] {
     [c[0], c[1], c[2], 1.0]
 }
 
-/// Signed distance to an oriented box (centre, half length, half width,
-/// direction), logical px.
-fn sd_box(x: f32, y: f32, dir: (f32, f32), half_len: f32, half_w: f32) -> f32 {
-    let u = (x * dir.0 + y * dir.1).abs() - half_len;
-    let v = (-x * dir.1 + y * dir.0).abs() - half_w;
-    let ou = u.max(0.0);
-    let ov = v.max(0.0);
-    (ou * ou + ov * ov).sqrt() + u.max(v).min(0.0)
+/// The zoom glyph's corner radius, glyph units.
+const ZOOM_CORNER: f32 = 0.6;
+
+/// Exact signed distance to a triangle of either winding (Inigo Quilez's
+/// sdTriangle), logical px.
+fn sd_triangle(x: f32, y: f32, v: [(f32, f32); 3]) -> f32 {
+    let sub = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0, a.1 - b.1);
+    let dot = |a: (f32, f32), b: (f32, f32)| a.0 * b.0 + a.1 * b.1;
+    let p = (x, y);
+    let e = [sub(v[1], v[0]), sub(v[2], v[1]), sub(v[0], v[2])];
+    let s = (e[0].0 * e[2].1 - e[0].1 * e[2].0).signum();
+    let mut best = (f32::MAX, f32::MAX);
+    for i in 0..3 {
+        let w = sub(p, v[i]);
+        let t = (dot(w, e[i]) / dot(e[i], e[i])).clamp(0.0, 1.0);
+        let q = (w.0 - e[i].0 * t, w.1 - e[i].1 * t);
+        best.0 = best.0.min(dot(q, q));
+        best.1 = best.1.min(s * (w.0 * e[i].1 - w.1 * e[i].0));
+    }
+    -best.0.sqrt() * best.1.signum()
+}
+
+/// A triangle with its corners rounded by `rho`, its edges where they
+/// were: the triangle shrunk about its incentre by `rho`, grown back round.
+fn sd_rounded_triangle(x: f32, y: f32, v: [(f32, f32); 3], rho: f32) -> f32 {
+    let len = |a: (f32, f32), b: (f32, f32)| ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt();
+    let (a, b, c) = (len(v[1], v[2]), len(v[2], v[0]), len(v[0], v[1]));
+    let perim = a + b + c;
+    let inc = ((a * v[0].0 + b * v[1].0 + c * v[2].0) / perim, (a * v[0].1 + b * v[1].1 + c * v[2].1) / perim);
+    let semi = perim / 2.0;
+    let area = (semi * (semi - a) * (semi - b) * (semi - c)).max(0.0).sqrt();
+    let k = (1.0 - rho / (area / semi)).max(0.0);
+    let shrunk = v.map(|p| (inc.0 + (p.0 - inc.0) * k, inc.1 + (p.1 - inc.1) * k));
+    sd_triangle(x, y, shrunk) - rho
+}
+
+/// Signed distance to a stroke with round caps (a capsule): the segment
+/// through the centre along `dir`, `half_len` each way, `radius` wide on
+/// either side. Logical px.
+fn sd_capsule(x: f32, y: f32, dir: (f32, f32), half_len: f32, radius: f32) -> f32 {
+    let t = (x * dir.0 + y * dir.1).clamp(-half_len, half_len);
+    let (dx, dy) = (x - t * dir.0, y - t * dir.1);
+    (dx * dx + dy * dy).sqrt() - radius
 }
 
 /// The SBE glyphs in its 18-unit box, scaled 7/9 about the centre, a
-/// 1.7-unit pen with square caps. Returns coverage. They are drawn in the
+/// 1.7-unit pen with round caps. Returns coverage. They are drawn in the
 /// light-glass ring's colour (`GLYPH_SHADE`), or white at 0.7 on a muted
 /// light over dark glass.
 fn glyph(g: Glyph, r: f32, scale: f32, x: f32, y: f32) -> f32 {
@@ -361,29 +396,24 @@ fn glyph(g: Glyph, r: f32, scale: f32, x: f32, y: f32) -> f32 {
     match g {
         Glyph::None => 0.0,
         Glyph::Close => {
-            let half = 3.0 * std::f32::consts::SQRT_2 * u + pen * 0.5;
+            // The strokes run corner to corner of a 6-unit square; the
+            // round caps reach as far as SBE's square ones did.
+            let half = 3.0 * std::f32::consts::SQRT_2 * u;
             let s = std::f32::consts::FRAC_1_SQRT_2;
-            let a = sd_box(x, y, (s, s), half, pen * 0.5);
-            let b = sd_box(x, y, (s, -s), half, pen * 0.5);
+            let a = sd_capsule(x, y, (s, s), half, pen * 0.5);
+            let b = sd_capsule(x, y, (s, -s), half, pen * 0.5);
             aa(a.min(b))
         }
-        // 5% wider than SBE's 8 units, which reads a touch short here.
-        Glyph::Minimize => aa(sd_box(x, y, (1.0, 0.0), 4.2 * u, pen * 0.5)),
+        // 8.82 units end to end, caps included: 10% wider than SBE's 8,
+        // which reads short here (the round caps take some of it).
+        Glyph::Minimize => aa(sd_capsule(x, y, (1.0, 0.0), 4.41 * u - pen * 0.5, pen * 0.5)),
         Glyph::Zoom => {
-            // Two triangles pointing apart (SBE's unchecked maximise).
-            // Signed distance to a triangle of either winding.
-            let tri = |px: f32, py: f32, a: (f32, f32), b: (f32, f32), c: (f32, f32)| -> f32 {
-                let edge = |p0: (f32, f32), p1: (f32, f32)| {
-                    let (ex, ey) = (p1.0 - p0.0, p1.1 - p0.1);
-                    let len = (ex * ex + ey * ey).sqrt();
-                    ((px - p0.0) * ey - (py - p0.1) * ex) / len
-                };
-                let (e1, e2, e3) = (edge(a, b), edge(b, c), edge(c, a));
-                e1.max(e2).max(e3).min((-e1).max(-e2).max(-e3))
-            };
+            // Two triangles pointing apart (SBE's unchecked maximise), their
+            // corners rounded by ZOOM_CORNER units to go with the round caps
+            // without shrinking them.
             let m = |p: (f32, f32)| ((p.0 - 9.0) * u, (p.1 - 9.0) * u);
-            let t1 = tri(x, y, m((5.0, 13.0)), m((11.0, 13.0)), m((5.0, 7.0)));
-            let t2 = tri(x, y, m((13.0, 5.0)), m((7.0, 5.0)), m((13.0, 11.0)));
+            let t1 = sd_rounded_triangle(x, y, [m((5.0, 13.0)), m((11.0, 13.0)), m((5.0, 7.0))], ZOOM_CORNER * u);
+            let t2 = sd_rounded_triangle(x, y, [m((13.0, 5.0)), m((7.0, 5.0)), m((13.0, 11.0))], ZOOM_CORNER * u);
             aa(t1.min(t2))
         }
     }
@@ -437,4 +467,38 @@ pub fn paint(frame: &mut Frame, cx: f32, cy: f32, r: f32, scale: f32, l: &Light)
             frame.over(px, py, [c[0] * cov + glow[0] * k, c[1] * cov + glow[1] * k, c[2] * cov + glow[2] * k, c[3] * cov + glow[3] * k]);
         }
     }
+}
+
+/// Every light in every state, for reference and porting: dark glass on
+/// the left, light glass on the right; close, minimise and zoom across
+/// each; down: at rest, the group hovered (glyphs), hovered, pressed,
+/// inactive, inactive and hovered. Opaque premultiplied RGBA.
+pub fn sheet(scale: f32) -> (Vec<u8>, usize, usize) {
+    let r = 7.0 * 1.155; // the window's lights: 14 pt at window.zoom
+    let pitch = 22.0 * 1.155;
+    let (cols, rows) = (3usize, 6usize);
+    let pad = 14.0;
+    let panel_w = pad * 2.0 + pitch * (cols as f32 - 1.0) + 2.0 * r;
+    let panel_h = pad * 2.0 + pitch * (rows as f32 - 1.0) + 2.0 * r;
+    let (w, h) = (((panel_w * 2.0) * scale).round() as usize, (panel_h * scale).round() as usize);
+    let mut px = vec![0u8; w * h * 4];
+    let half = w / 2;
+    for (i, p) in px.chunks_exact_mut(4).enumerate() {
+        let c = if i % w < half { [0x29, 0x29, 0x2c] } else { [0xec, 0xec, 0xee] };
+        p.copy_from_slice(&[c[0], c[1], c[2], 255]);
+    }
+    let mut frame = Frame::new(w, h, &mut px, false);
+    // (muted, light, glyph fade)
+    let states = [(false, 0.0, 0.0), (false, 0.0, 1.0), (false, 1.0, 1.0), (false, -1.0, 1.0), (true, 0.0, 0.0), (true, 1.0, 1.0)];
+    for (panel, on_light) in [false, true].into_iter().enumerate() {
+        for (row, &(muted, light, glyph_opacity)) in states.iter().enumerate() {
+            for (col, (hue, glyph)) in [(Hue::Red, Glyph::Close), (Hue::Yellow, Glyph::Minimize), (Hue::Green, Glyph::Zoom)].into_iter().enumerate() {
+                let l = Light { hue, muted, light, glyph, glyph_opacity, flat: false, on_light };
+                let cx = panel as f32 * panel_w + pad + r + pitch * col as f32;
+                let cy = pad + r + pitch * row as f32;
+                paint(&mut frame, (cx * scale).round(), (cy * scale).round(), (r * scale).round() / scale, scale, &l);
+            }
+        }
+    }
+    (px, w, h)
 }
