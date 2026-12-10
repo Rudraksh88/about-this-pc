@@ -340,8 +340,14 @@ fn face(l: &Light, r: f32, scale: f32, x: f32, y: f32) -> [f32; 4] {
     [c[0], c[1], c[2], 1.0]
 }
 
-/// The zoom glyph's corner radius, glyph units.
-const ZOOM_CORNER: f32 = 0.6;
+/// The zoom glyph: each triangle's tip radius, and how far both move in
+/// towards the centre along the diagonal through their tips, glyph units.
+const ZOOM_TIP: f32 = 0.8;
+const ZOOM_INSET: f32 = 0.3;
+/// The minimise dash end to end, glyph units, on light glass and dark (no
+/// dark ring at the sides there, so it reads shorter).
+const DASH_ON_LIGHT: f32 = 8.82;
+const DASH_ON_DARK: f32 = 9.26;
 
 /// Exact signed distance to a triangle of either winding (Inigo Quilez's
 /// sdTriangle), logical px.
@@ -362,18 +368,19 @@ fn sd_triangle(x: f32, y: f32, v: [(f32, f32); 3]) -> f32 {
     -best.0.sqrt() * best.1.signum()
 }
 
-/// A triangle with its corners rounded by `rho`, its edges where they
-/// were: the triangle shrunk about its incentre by `rho`, grown back round.
-fn sd_rounded_triangle(x: f32, y: f32, v: [(f32, f32); 3], rho: f32) -> f32 {
-    let len = |a: (f32, f32), b: (f32, f32)| ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt();
-    let (a, b, c) = (len(v[1], v[2]), len(v[2], v[0]), len(v[0], v[1]));
-    let perim = a + b + c;
-    let inc = ((a * v[0].0 + b * v[1].0 + c * v[2].0) / perim, (a * v[0].1 + b * v[1].1 + c * v[2].1) / perim);
-    let semi = perim / 2.0;
-    let area = (semi * (semi - a) * (semi - b) * (semi - c)).max(0.0).sqrt();
-    let k = (1.0 - rho / (area / semi)).max(0.0);
-    let shrunk = v.map(|p| (inc.0 + (p.0 - inc.0) * k, inc.1 + (p.1 - inc.1) * k));
-    sd_triangle(x, y, shrunk) - rho
+/// A right triangle with its right-angle corner (its tip) at `tip`, legs
+/// `leg` long along the unit vectors `e1` and `e2`; only the tip is
+/// rounded, by `rho`, so the other two corners stay sharp.
+fn sd_tip_triangle(x: f32, y: f32, tip: (f32, f32), e1: (f32, f32), e2: (f32, f32), leg: f32, rho: f32) -> f32 {
+    let (wx, wy) = (x - tip.0, y - tip.1);
+    let (s, t) = (wx * e1.0 + wy * e1.1, wx * e2.0 + wy * e2.1);
+    if s < rho && t < rho {
+        // Round the tip: the quarter circle tangent to both legs.
+        return ((rho - s).powi(2) + (rho - t).powi(2)).sqrt() - rho;
+    }
+    let b = (tip.0 + e1.0 * leg, tip.1 + e1.1 * leg);
+    let c = (tip.0 + e2.0 * leg, tip.1 + e2.1 * leg);
+    sd_triangle(x, y, [tip, b, c])
 }
 
 /// Signed distance to a stroke with round caps (a capsule): the segment
@@ -389,7 +396,7 @@ fn sd_capsule(x: f32, y: f32, dir: (f32, f32), half_len: f32, radius: f32) -> f3
 /// 1.7-unit pen with round caps. Returns coverage. They are drawn in the
 /// light-glass ring's colour (`GLYPH_SHADE`), or white at 0.7 on a muted
 /// light over dark glass.
-fn glyph(g: Glyph, r: f32, scale: f32, x: f32, y: f32) -> f32 {
+fn glyph(g: Glyph, on_light: bool, r: f32, scale: f32, x: f32, y: f32) -> f32 {
     let u = r / 7.0 * 7.0 / 9.0; // logical px per glyph unit
     let pen = 9.0 / 7.0 * 1.7 * u;
     let aa = |d: f32| (0.5 - d * scale).clamp(0.0, 1.0);
@@ -404,16 +411,21 @@ fn glyph(g: Glyph, r: f32, scale: f32, x: f32, y: f32) -> f32 {
             let b = sd_capsule(x, y, (s, -s), half, pen * 0.5);
             aa(a.min(b))
         }
-        // 8.82 units end to end, caps included: 10% wider than SBE's 8,
-        // which reads short here (the round caps take some of it).
-        Glyph::Minimize => aa(sd_capsule(x, y, (1.0, 0.0), 4.41 * u - pen * 0.5, pen * 0.5)),
+        // Wider than SBE's 8 units end to end, caps included: the round
+        // caps make it read short, and more so without a dark ring.
+        Glyph::Minimize => {
+            let len = if on_light { DASH_ON_LIGHT } else { DASH_ON_DARK };
+            aa(sd_capsule(x, y, (1.0, 0.0), len / 2.0 * u - pen * 0.5, pen * 0.5))
+        }
         Glyph::Zoom => {
-            // Two triangles pointing apart (SBE's unchecked maximise), their
-            // corners rounded by ZOOM_CORNER units to go with the round caps
-            // without shrinking them.
+            // Two right triangles pointing apart, to the top left and the
+            // bottom right (SBE's unchecked maximise, mirrored), tips on
+            // the diagonal through the centre and rounded; the corners at
+            // each end of the long side stay sharp.
             let m = |p: (f32, f32)| ((p.0 - 9.0) * u, (p.1 - 9.0) * u);
-            let t1 = sd_rounded_triangle(x, y, [m((5.0, 13.0)), m((11.0, 13.0)), m((5.0, 7.0))], ZOOM_CORNER * u);
-            let t2 = sd_rounded_triangle(x, y, [m((13.0, 5.0)), m((7.0, 5.0)), m((13.0, 11.0))], ZOOM_CORNER * u);
+            let k = 5.0 + ZOOM_INSET;
+            let t1 = sd_tip_triangle(x, y, m((k, k)), (1.0, 0.0), (0.0, 1.0), 6.0 * u, ZOOM_TIP * u);
+            let t2 = sd_tip_triangle(x, y, m((18.0 - k, 18.0 - k)), (-1.0, 0.0), (0.0, -1.0), 6.0 * u, ZOOM_TIP * u);
             aa(t1.min(t2))
         }
     }
@@ -442,7 +454,7 @@ pub fn paint(frame: &mut Frame, cx: f32, cy: f32, r: f32, scale: f32, l: &Light)
                 }
                 continue;
             }
-            let g = if l.glyph_opacity > 0.0 { glyph(l.glyph, r, scale, x, y) } else { 0.0 };
+            let g = if l.glyph_opacity > 0.0 { glyph(l.glyph, l.on_light, r, scale, x, y) } else { 0.0 };
             let mut c = if l.on_light { face_on_light(l, r, x, y, g * l.glyph_opacity) } else { face(l, r, scale, x, y) };
             if l.on_light {
                 // The glyph is in the face already.

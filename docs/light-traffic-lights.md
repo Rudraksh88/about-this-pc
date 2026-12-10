@@ -107,12 +107,22 @@ every stroke has round caps.
 - **Close:** two strokes, (6, 6) to (12, 12) and (12, 6) to (6, 12). With
   the caps, they reach `3 sqrt 2 + pen / 2` units from the centre along
   each diagonal.
-- **Minimise:** one horizontal stroke through the centre, 8.82 units end
-  to end with the caps included. That is 10% wider than SBE's 8, because
-  the round caps make it read shorter.
-- **Zoom:** two filled right triangles pointing apart: (5, 13), (11, 13),
-  (5, 7) and (13, 5), (7, 5), (13, 11). Their corners are rounded by 0.6
-  units, with the edges left where they were (`sd_rounded_triangle`).
+- **Minimise:** one horizontal stroke through the centre, measured end to
+  end with the caps included:
+  - 8.82 units on light glass;
+  - 9.26 units on dark glass, which has no dark ring at the sides.
+
+  Both are wider than SBE's 8, because the round caps make it read
+  shorter.
+- **Zoom:** two filled right triangles pointing apart, to the top left
+  and the bottom right. This is SBE's unchecked maximise, mirrored.
+  - Each has 6-unit legs.
+  - The tips (right angles) sit at (5.3, 5.3) and (12.7, 12.7), on the
+    diagonal through the centre. That is 0.3 units closer than SBE's
+    (5, 5) and (13, 13).
+  - Only the tips are rounded, by 0.8 units (`sd_tip_triangle`). The
+    corners at each end of the long side stay sharp.
+
   About This PC never shows this glyph, because zoom is disabled.
 
 `about-this-pc --render-lights OUT.png [--scale S]` draws every light in
